@@ -91,7 +91,7 @@ meta-adtf/
   conf/layer.conf                        # declares the layer
   conf/fragments/board/imx93-frdm.conf   # committed build config
   bitbake-setup/imx93-frdm.conf.json     # layer setup (D10)
-  recipes-bsp/imx-atf/imx-atf_%.bbappend
+  recipes-bsp/imx-atf/imx-atf_%.bbappend         # D18
   recipes-kernel/linux/<kernel recipe>_%.bbappend   # not yet, Q15
 ```
 
@@ -215,6 +215,26 @@ installation directory (checked: `lib/bb/pysh/pyshtables.py`, ignored by
 BitBake's git, nothing written to the current directory), and allows
 switching versions with `git checkout` without a new container.
 
+D17. **We use the NXP BSP** (resolves Q5): `meta-freescale`'s `wrynose`
+branch only sets up the NXP BSP for this board (`IMX_DEFAULT_BSP = "nxp"`,
+see "What the build pulls in"), and it uses `imx-atf` and the same two
+firmware packages as the mainline BSP would.
+
+D18. **TF-A is built from committed changes in the `imx-atf` submodule**
+(resolves Q13), with `meta-freescale`'s recipe patch still applied. The
+file `meta-adtf/recipes-bsp/imx-atf/imx-atf_%.bbappend` sets
+`ATF_SRC = "git://${ADTF_REPO_ROOT}/imx-atf;protocol=file"`,
+`SRCBRANCH` and `SRCREV = "${AUTOREV}"`, so BitBake builds the newest
+commit on `SRCBRANCH` in the submodule, and the branch name is the only
+setting. Uncommitted changes are not built. `SRCBRANCH` is `lf_v2.14`
+for now; before the first commit of our own in the submodule, we pick a
+new branch name and set it there.
+
+- Tested on 2026-11-27: `bitbake -c unpack imx-atf` (17 s) cloned the
+  submodule into `DL_DIR` (`git2/<path of the submodule>`) and unpacked
+  `af9eb2c17`.
+- Unlike Linux (D9, `externalsrc`), uncommitted changes are not built.
+
 ## Verified facts
 
 Checked by an agent on 2026-11-26. Facts about `meta-freescale` refer to
@@ -270,7 +290,10 @@ Notes:
   submodule (`af9eb2c17`), but then applies
   `0001-feat-imx952-support-full-system-power-control-option.patch` on
   top. Judging by its name it targets the i.MX952, but the TF-A that gets
-  built is not exactly the submodule's contents (see Q13).
+  built is not exactly the submodule's contents. The patch only adds 3
+  lines to `plat/imx/imx9/imx952/platform.mk`, so it does not affect the
+  i.MX93 build, and it applies cleanly to the submodule (`git apply
+  --check`, 2026-11-27). We keep applying it (D18).
 - The kernel: `imx93-11x11-lpddr4x-frdm.conf` on `wrynose` sets
   `PREFERRED_PROVIDER_virtual/kernel ?= "linux-imx"` (checked with
   `bitbake-getvar` on 2026-11-27). `linux-imx_6.18.bb` builds
@@ -539,31 +562,10 @@ containing `core-image-minimal-*.wic.zst` (+ `.bmap`) and the boot image
 (`meta/conf/bitbake.conf`); neither `poky` nor our configuration changes
 it. Getting the images onto the board is out of scope for now (D12).
 
-**Using the `imx-atf` submodule:** until we change TF-A, the build can use
-the recipe's own fetch of the same commit (plus its patch). Once we change
-TF-A, `meta-adtf` points the recipe at the submodule (Q13).
-
 ## Open questions
 
 Q4. **Distro:** `poky` (needs `meta-yocto`, well tested) or `nodistro`
     (OE-core only, fewer layers)? Proposal: `poky`.
-
-Q5. **NXP BSP or mainline BSP?** Since D5, the NXP BSP is the only one
-    `meta-freescale` sets up for this board, so using the mainline BSP
-    would mean either our own machine configuration or going back to
-    `master`. Both BSPs use `imx-atf` and the same two firmware packages,
-    and both are GPL for U-Boot and the kernel. Proposal: use the NXP BSP.
-
-Q13. **How to build TF-A from the `imx-atf` submodule:** `externalsrc` (as
-     for Linux, D9; builds uncommitted changes; skips the recipe's patch)
-     or replacing the source URL in a `.bbappend`
-     (`ATF_SRC = "git://${ADTF_REPO_ROOT}/imx-atf;protocol=file"` plus
-     `SRCREV`; builds only committed changes; applies the recipe's patch,
-     which may conflict with our changes; needs our commits on the
-     submodule's branch `lf_v2.14`, or `SRCBRANCH`/`nobranch=1` set)?
-     With the second option, `SRCREV` could be read from the submodule at
-     parse time, so the parent repo's submodule pointer is the only record
-     of the commit.
 
 Q15. **Which kernel?** On `wrynose`, the FRDM machine builds `linux-imx`
      (nxp-imx/linux-imx `lf-6.18.y`, `6e694eda4`, Linux 6.18.37, the kernel
