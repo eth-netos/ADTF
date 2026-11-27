@@ -4,8 +4,9 @@ Living planning document: decisions, verified facts, the build procedure,
 and open questions. Nothing has been built yet.
 
 Status as of 2026-11-27: planning; BitBake is downloaded to
-`~/tools/bitbake` (D16); of `meta-adtf`, only the fragment exists; no
-build started.
+`~/tools/bitbake` (D16); `meta-adtf` has its `layer.conf`, fragment and
+`bitbake-setup` configuration; steps 1, 3 and 6 of the build procedure
+have been tested (with a workaround for Q16); no build started.
 
 Decisions (D…) and open questions (Q…) keep their numbers. A resolved
 question is removed from "Open questions" and becomes a decision that names
@@ -91,7 +92,7 @@ meta-adtf/
   conf/fragments/board/imx93-frdm.conf   # committed build config
   bitbake-setup/imx93-frdm.conf.json     # layer setup (D10)
   recipes-bsp/imx-atf/imx-atf_%.bbappend
-  recipes-kernel/linux/linux-fslc-imx_%.bbappend
+  recipes-kernel/linux/<kernel recipe>_%.bbappend   # not yet, Q15
 ```
 
 - `.bbappend` files point recipes at our submodules.
@@ -106,28 +107,26 @@ meta-adtf/
 - Fragments are parsed after `local.conf` (`bitbake.conf` line 822 vs.
   817), so plain `=` assignments in the fragment win over `local.conf`.
   Settings people may want to tune use `?=` in the fragment.
-- `layer.conf` computes the repo root from its own location, so nothing
-  committed contains an absolute path:
-
-  ```
-  ADTF_REPO_ROOT := "${@os.path.normpath(d.getVar('LAYERDIR') + '/..')}"
-  ```
+- `meta-adtf/conf/layer.conf` sets `ADTF_REPO_ROOT` to the repo root,
+  computed from the layer's own location, so nothing committed contains
+  an absolute path.
 
 D9. **Linux is built with `externalsrc` from the `linux` submodule:**
 
 ```
-# meta-adtf/recipes-kernel/linux/linux-fslc-imx_%.bbappend
+# meta-adtf/recipes-kernel/linux/<kernel recipe>_%.bbappend (Q15)
 inherit externalsrc
 EXTERNALSRC = "${ADTF_REPO_ROOT}/linux"
 ```
 
 The submodule tracks `https://github.com/Freescale/linux-fslc`, branch
-`6.18-2.1.x-imx`, starting at the commit the recipe pins (`0eb3d176c`,
-Linux 6.18.65). `externalsrc` builds directly from the working tree,
-including uncommitted changes, and skips BitBake's own fetch, unpack
-and patch steps. That avoids a second multi-GB copy of the kernel in
-`DL_DIR`, which a `git://…;protocol=file` URL would create. (Building
-with it is not yet tested.)
+`6.18-2.1.x-imx`, starting at the commit the `linux-fslc-imx` recipe
+pins (`0eb3d176c`, Linux 6.18.65). The FRDM machine, however, builds
+`linux-imx` by default (see Q15). `externalsrc` builds directly from the
+working tree, including uncommitted changes, and skips BitBake's own
+fetch, unpack and patch steps. That avoids a second multi-GB copy of the
+kernel in `DL_DIR`, which a `git://…;protocol=file` URL would create.
+(Building with it is not yet tested.)
 
 Added by an agent on 2026-11-27, at the human project owner's request:
 
@@ -172,42 +171,11 @@ we use `bitbake-setup` instead to download the right repos.
 - `bitbake-setup` itself runs from `~/tools/bitbake` (D16). The build then
   uses the copy that `bitbake-setup` clones into
   `~/yocto-builds/imx93-frdm/layers/bitbake`, at the same commit.
-- Sketch of the configuration (not yet written or tested):
-
-```
-{
-  "description": "ADTF: FRDM i.MX93 image, Yocto 6.0 wrynose",
-  "sources": {
-    "bitbake": {"git-remote": {
-      "remotes": {"origin": {"uri": "https://github.com/openembedded/bitbake"}},
-      "branch": "2.18",
-      "rev": "acfe02fa38b5da9e6a36c6cedcf91d4fcbefbfbd"}},
-    "openembedded-core": {"git-remote": {
-      "remotes": {"origin":
-        {"uri": "https://github.com/openembedded/openembedded-core"}},
-      "branch": "wrynose",
-      "rev": "5d1aa5c806c061a2994f4decb59016610f093213"}},
-    "meta-yocto": {"git-remote": {
-      "remotes": {"origin": {"uri": "https://git.yoctoproject.org/meta-yocto"}},
-      "branch": "wrynose",
-      "rev": "24c24cef5d1523fefe43a3e3d34667b37ae551f3"}},
-    "meta-freescale": {"git-remote": {
-      "remotes": {"origin":
-        {"uri": "https://github.com/Freescale/meta-freescale"}},
-      "branch": "wrynose",
-      "rev": "89e6e24b57d513dced917e5aaadcf855a700ca7f"}}
-  },
-  "bitbake-setup": {"configurations": [{
-    "name": "imx93-frdm",
-    "description": "core-image-minimal for imx93-11x11-lpddr4x-frdm",
-    "bb-layers": ["openembedded-core/meta", "meta-yocto/meta-poky",
-                  "meta-freescale"],
-    "bb-layers-file-relative": [".."],
-    "oe-fragments": ["adtf/board/imx93-frdm"],
-    "setup-dir-name": "imx93-frdm"
-  }]}
-}
-```
+- Tested on 2026-11-27 (step 3 of the build procedure): `init` took
+  33 s and fetched 335 MB into `~/yocto-builds/.bitbake-setup-downloads`
+  (62 MB of checkouts in `layers/`). `bblayers.conf` lists `meta-adtf` as
+  `<repo>/meta-adtf/bitbake-setup/..`, and `ADTF_REPO_ROOT` resolves to
+  the repo root.
 
 D11. **Packaging the firmware into the boot image is not modification**
 (resolves Q6). `imx-mkimage` pads and concatenates the DDR firmware files
@@ -260,9 +228,10 @@ Checked by an agent on 2026-11-26. Facts about `meta-freescale` refer to
   BSD-3-Clause.
 - `meta-freescale`: metadata is MIT (`COPYING.MIT`). Its recipes fetch
   software under many licenses. `LICENSE` lists them, including
-  `LicenseRef-Proprietary` ones (firmware, ISP, Wi-Fi firmware). Recipes
-  under the NXP EULA use `fsl-eula=true` and only build if
-  `ACCEPT_FSL_EULA = "1"` is set.
+  proprietary ones (firmware, ISP, Wi-Fi firmware), labelled
+  `LICENSE = "Proprietary"` on `wrynose` (on `master`,
+  `LicenseRef-Proprietary`). Recipes under the NXP EULA use
+  `fsl-eula=true` and only build if `ACCEPT_FSL_EULA = "1"` is set.
 - `imx-manifest`: `LICENSE.txt` is MIT. **But** the manifest XML files list
   `meta-imx`, `meta-nxp-connectivity` and `meta-nxp-demo-experience`, so
   `repo sync` with an unmodified manifest would download NXP-EULA layers.
@@ -288,7 +257,7 @@ binman instead of `imx-mkimage`, and `linux-fslc` 7.2.)
 | TF-A      | `imx-atf` 2.14 `af9eb2c17`     | nxp-imx/imx-atf      | BSD-3    |
 | U-Boot    | `u-boot-imx` 2026.04           | nxp-imx/uboot-imx    | GPL-2.0+ |
 | Container | `imx-boot` (`imx-mkimage`)     | nxp-imx/imx-mkimage  | GPL-2.0  |
-| Kernel    | `linux-fslc-imx` 6.18          | Freescale/linux-fslc | GPL-2.0  |
+| Kernel    | `linux-imx` 6.18.37            | nxp-imx/linux-imx    | GPL-2.0  |
 | ELE fw    | `firmware-ele-imx` 2.0.7       | NXP mirror           | NXP EULA |
 | DDR fw    | `imx-boot-firmware-files` 8.33 | NXP mirror           | NXP EULA |
 | OP-TEE    | `optee-os` 4.10.0.imx          | nxp-imx/imx-optee-os | BSD-2    |
@@ -302,13 +271,20 @@ Notes:
   `0001-feat-imx952-support-full-system-power-control-option.patch` on
   top. Judging by its name it targets the i.MX952, but the TF-A that gets
   built is not exactly the submodule's contents (see Q13).
-- The kernel recipe `linux-fslc-imx` sets `SRC_URI` directly. TF-A, U-Boot,
-  `imx-mkimage` and OP-TEE set their source URL with `?=` (`ATF_SRC`,
-  `UBOOT_SRC`, `IMX_MKIMAGE_SRC`, `OPTEE_OS_SRC`), so it can be replaced
-  without editing `meta-freescale`.
+- The kernel: `imx93-11x11-lpddr4x-frdm.conf` on `wrynose` sets
+  `PREFERRED_PROVIDER_virtual/kernel ?= "linux-imx"` (checked with
+  `bitbake-getvar` on 2026-11-27). `linux-imx_6.18.bb` builds
+  https://github.com/nxp-imx/linux-imx, branch `lf-6.18.y`, commit
+  `6e694eda4` (Linux 6.18.37, `GPL-2.0-only`). The other candidate,
+  `linux-fslc-imx_6.18.bb` (Freescale/linux-fslc, `6.18-2.1.x-imx`,
+  6.18.65), is only the default for other i.MX machines (Q15).
+- Source URLs: `linux-imx`, TF-A, U-Boot, `imx-mkimage` and OP-TEE set
+  theirs with `?=` (`LINUX_IMX_SRC`, `ATF_SRC`, `UBOOT_SRC`,
+  `IMX_MKIMAGE_SRC`, `OPTEE_OS_SRC`), so they can be replaced without
+  editing `meta-freescale`. `linux-fslc-imx` sets `SRC_URI` directly.
 - With the NXP BSP, `MACHINE_FEATURES` also includes `nxpiw612-sdio` and
   `nxpwifi-all-sdio`, which bring in `firmware-nxp-wifi`
-  (`LicenseRef-Proprietary`). This is not covered by D1 and must be kept
+  (`Proprietary`). This is not covered by D1 and must be kept
   out (see step 4 of the build procedure).
 - Both firmware archives can be downloaded from the NXP mirror
   (HTTP 200 on 2026-11-26).
@@ -322,7 +298,7 @@ Notes:
   submodule's commit, but fetched separately, not from the submodule). It
   only refers to `imx-manifest` in comments and in an NXP SCR text file.
   The only layer it needs is OE-core (`LAYERDEPENDS = "core"`). It does not
-  need `meta-imx`, including for `IMX_DEFAULT_BSP = "nxp"`: `linux-fslc-imx`
+  need `meta-imx`, including for `IMX_DEFAULT_BSP = "nxp"`: `linux-imx`
   and `u-boot-imx` are its own recipes.
 - `imx-manifest` depends on `meta-freescale`. Each release manifest pins it
   (`imx-6.18.37-2.1.0.xml`: branch `wrynose`, `ca31f33c5`). It refers to
@@ -386,10 +362,9 @@ full history of `6.18-2.1.x-imx` (several GB). Hence `update = none` for
 
 ## Build procedure
 
-Incomplete: the distro depends on Q4, `meta-adtf` has only its fragment
-so far (no `layer.conf` or `bitbake-setup` configuration yet), and only
-step 1 has been run. Commands run from the root of this repo unless
-stated otherwise.
+Incomplete: the distro depends on Q4, the kernel on Q15, and step 6
+currently needs a workaround (Q16). Steps 1, 3 and 6 have been tested.
+Commands run from the root of this repo unless stated otherwise.
 
 **Layer set:** `bitbake` and `openembedded-core` at tag `yocto-6.0.2`
 ("wrynose", the revisions `imx-6.18.37-2.1.0.xml` pins), `meta-yocto` at
@@ -444,12 +419,17 @@ sstate in `~/yocto-builds/.sstate-cache`, shared by all setups.
    bitbake-setup settings set --global default top-dir-name yocto-builds
    ```
 
-3. **Set up the layers and the build directory** (once; not yet tested):
+3. **Set up the layers and the build directory** (once), using the
+   configuration `meta-adtf/bitbake-setup/imx93-frdm.conf.json` (D10):
 
    ```
-   bitbake-setup init --non-interactive \
+   bitbake-setup init --non-interactive --no-init-vscode \
        meta-adtf/bitbake-setup/imx93-frdm.conf.json
    ```
+
+   `--no-init-vscode` stops it from generating a VS Code workspace, which
+   it otherwise does whenever the `code` command exists (the container
+   has the VS Code CLI).
 
    This clones the layers into `~/yocto-builds/imx93-frdm/layers`, writes
    `bblayers.conf`, and enables the fragment `adtf/board/imx93-frdm`.
@@ -519,10 +499,17 @@ sstate in `~/yocto-builds/.sstate-cache`, shared by all setups.
    bitbake -g core-image-minimal
    ```
 
-   From the result, list every recipe in the build together with its
-   `LICENSE`. Confirm that the only `LicenseRef-Proprietary` recipes are
-   `firmware-ele-imx` and `imx-boot-firmware-files`, and that the
-   `INCOMPATIBLE_LICENSE` exception syntax works for them.
+   `-g` writes `pn-buildlist` and `task-depends.dot` into the current
+   directory. Tested on 2026-11-27, with the sanity checks disabled for
+   Q16 (`bitbake -R <file with INHERIT:remove = "sanity">`): parsing took
+   36 s (1136 recipe files, 159 skipped, 0 errors), and `-g` took 9 s and
+   listed 238 recipes. The license policy works: `firmware-ele-imx` and
+   `imx-boot-firmware-files` are kept, `firmware-nxp-wifi` and the full
+   `firmware-imx` are skipped, OP-TEE is gone, and the boot chain is
+   `imx-atf`, `u-boot-imx`, `imx-boot` and `linux-imx`. A recipe whose
+   license is incompatible is skipped, and the graph would fail if the
+   image needed one, so the two exceptions are the only proprietary
+   recipes in the build.
 
 7. **Build** (D14), in `tmux` or with `nohup`, because it takes hours:
 
@@ -577,3 +564,26 @@ Q13. **How to build TF-A from the `imx-atf` submodule:** `externalsrc` (as
      With the second option, `SRCREV` could be read from the submodule at
      parse time, so the parent repo's submodule pointer is the only record
      of the commit.
+
+Q15. **Which kernel?** On `wrynose`, the FRDM machine builds `linux-imx`
+     (nxp-imx/linux-imx `lf-6.18.y`, `6e694eda4`, Linux 6.18.37, the kernel
+     of NXP's `lf-6.18.37-2.1.0` release), but our `linux` submodule is
+     Freescale/linux-fslc `6.18-2.1.x-imx` (6.18.65, the source of
+     `linux-fslc-imx`). Options: (a) replace the submodule with
+     nxp-imx/linux-imx at `6e694eda4` and point `linux-imx` at it, i.e. the
+     kernel the machine configuration is made for; (b) keep the submodule
+     and add `PREFERRED_PROVIDER_virtual/kernel = "linux-fslc-imx"` to the
+     `meta-adtf` fragment, which wins over the machine's `?=` because
+     fragments are parsed before the machine configuration. Proposal: (a).
+     Replacing the submodule is done by the human project owner (D7).
+
+Q16. **Host package conflict in the container:** OE's sanity check fails
+     with "libgcc-14-dev is installed and not libstdc++-14-dev which will
+     break clang native compiles". `emacs-nox` in
+     `setup/adtf2-sandbox/docker/Dockerfile` pulls in `libgccjit0`, which
+     depends on `libgcc-14-dev`, while the compiler is GCC 13. This cannot
+     be fixed inside the container (read-only root filesystem, no root).
+     Options: add `libstdc++-14-dev` to the Dockerfile's package list, or
+     drop `emacs-nox`, then rebuild the image and container. Proposal: add
+     `libstdc++-14-dev`. Disabling the sanity checks is only a workaround
+     for testing.

@@ -1,0 +1,70 @@
+{
+    "description": "ADTF: FRDM i.MX93 image, Yocto 6.0 wrynose",
+    "sources": {
+        "bitbake": {
+            "git-remote": {
+                "remotes": {
+                    "origin": {
+                        "uri": "https://github.com/openembedded/bitbake"
+                    }
+                },
+                "branch": "2.18",
+                "rev": "acfe02fa38b5da9e6a36c6cedcf91d4fcbefbfbd"
+            }
+        },
+        "openembedded-core": {
+            "git-remote": {
+                "remotes": {
+                    "origin": {
+                        "uri":
+                        "https://github.com/openembedded/openembedded-core"
+                    }
+                },
+                "branch": "wrynose",
+                "rev": "5d1aa5c806c061a2994f4decb59016610f093213"
+            }
+        },
+        "meta-yocto": {
+            "git-remote": {
+                "remotes": {
+                    "origin": {
+                        "uri": "https://git.yoctoproject.org/meta-yocto"
+                    }
+                },
+                "branch": "wrynose",
+                "rev": "24c24cef5d1523fefe43a3e3d34667b37ae551f3"
+            }
+        },
+        "meta-freescale": {
+            "git-remote": {
+                "remotes": {
+                    "origin": {
+                        "uri": "https://github.com/Freescale/meta-freescale"
+                    }
+                },
+                "branch": "wrynose",
+                "rev": "89e6e24b57d513dced917e5aaadcf855a700ca7f"
+            }
+        }
+    },
+    "bitbake-setup": {
+        "configurations": [
+            {
+                "name": "imx93-frdm",
+                "description": "core-image-minimal for imx93-11x11-lpddr4x-frdm",
+                "bb-layers": [
+                    "openembedded-core/meta",
+                    "meta-yocto/meta-poky",
+                    "meta-freescale"
+                ],
+                "bb-layers-file-relative": [
+                    ".."
+                ],
+                "oe-fragments": [
+                    "adtf/board/imx93-frdm"
+                ],
+                "setup-dir-name": "imx93-frdm"
+            }
+        ]
+    }
+}
