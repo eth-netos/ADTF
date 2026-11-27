@@ -41,8 +41,8 @@ D6. **The NXP EULA is never accepted in this repository** (resolves Q1).
     (step 5 of the build procedure). Nothing committed to this
     repo may set `ACCEPT_FSL_EULA`, enable that fragment, or record anyone's
     acceptance. Agents never enable the fragment.
-    Enabling the fragment only changes the build directory's
-    `conf/toolcfg.conf` (step 5 of the build procedure). The build
+    Enabling the fragment only changes `$BUILDDIR/conf/toolcfg.conf`
+    (step 5 of the build procedure). The build
     directory is outside this repo (`~/yocto-builds/imx93-frdm/build`,
     D10), and `.gitignore` excludes `bitbake-builds/`, where
     `bitbake-setup` would put it if run from the repo root without the
@@ -102,7 +102,7 @@ meta-adtf/
   procedure.
 - Only per-person settings live outside the repo: thread counts in
   `~/yocto-builds/site.conf` (D10), and the person's own EULA acceptance
-  in the build directory's `conf/toolcfg.conf` (D6).
+  in `$BUILDDIR/conf/toolcfg.conf` (D6).
 - Fragments are parsed after `local.conf` (`bitbake.conf` line 822 vs.
   817), so plain `=` assignments in the fragment win over `local.conf`.
   Settings people may want to tune use `?=` in the fragment.
@@ -168,7 +168,7 @@ we use `bitbake-setup` instead to download the right repos.
   `.sstate-cache`, written into `~/yocto-builds/site.conf`).
 - Per-person settings that should survive `bitbake-setup update` go into
   `~/yocto-builds/site.conf` (created once, never overwritten) rather
-  than the build directory's `conf/local.conf`.
+  than `$BUILDDIR/conf/local.conf`.
 - `bitbake-setup` itself runs from `~/tools/bitbake` (D16). The build then
   uses the copy that `bitbake-setup` clones into
   `~/yocto-builds/imx93-frdm/layers/bitbake`, at the same commit.
@@ -460,8 +460,11 @@ sstate in `~/yocto-builds/.sstate-cache`, shared by all setups.
    which bitbake  # expect ~/yocto-builds/imx93-frdm/layers/bitbake/bin/bitbake
    ```
 
-   This puts the setup's own BitBake copy (same commit as
-   `~/tools/bitbake`) first on `PATH` and changes into the build directory.
+   This exports `BUILDDIR=~/yocto-builds/imx93-frdm/build` (and sets
+   `BBPATH` to the same directory, `scripts/oe-buildenv-internal` in
+   `openembedded-core`), puts the setup's own BitBake copy (same commit as
+   `~/tools/bitbake`) first on `PATH`, and changes into `$BUILDDIR`. The
+   later steps refer to `$BUILDDIR`.
 
 4. **Configuration.** The shared configuration is committed in the
    fragment `meta-adtf/conf/fragments/board/imx93-frdm.conf` (D8), which
@@ -489,8 +492,12 @@ sstate in `~/yocto-builds/.sstate-cache`, shared by all setups.
    bitbake-config-build enable-fragment freescale-layer/eula/accept-fsl-eula
    ```
 
-   This changes only one file, the build directory's `conf/toolcfg.conf`
-   (the default `--confpath` of `bitbake-config-build`): it adds the
+   This changes only one file, `$BUILDDIR/conf/toolcfg.conf`, which is
+   `~/yocto-builds/imx93-frdm/build/conf/toolcfg.conf`. The file is chosen
+   by the environment, not by the current directory: the default
+   `--confpath` of `bitbake-config-build` is `$BBPATH/conf/toolcfg.conf`,
+   and step 3's `init-build-env` set `BBPATH` to `$BUILDDIR`. So run it in
+   a shell where that `init-build-env` was sourced. It adds the
    fragment's name to the `OE_FRAGMENTS += "…"` line, next to
    `adtf/board/imx93-frdm` from step 3. Nothing is downloaded or built.
    From then on, every BitBake run in this build directory parses
