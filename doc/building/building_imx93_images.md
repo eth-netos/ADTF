@@ -5,8 +5,8 @@ and open questions. Nothing has been built yet.
 
 Status as of 2026-11-30: planning; `meta-adtf` has its `layer.conf`,
 fragment, `bitbake-setup` configuration and the `.bbappend` files for
-TF-A and Linux. Steps 1 and 4 of the build procedure have been tested in
-the older adtf2 container (step 4 with a workaround), and TF-A and Linux
+TF-A and Linux. Steps 3 and 7 of the build procedure have been tested in
+the older adtf2 container (step 7 with a workaround), and TF-A and Linux
 fetch and unpack from their submodules. Builds will run in the new adtf3
 container (D22), which has not been built yet; no build started.
 
@@ -41,11 +41,11 @@ D6. **The NXP EULA is never accepted in this repository** (resolves Q1).
     Each person who builds reads `meta-freescale/EULA` and decides for
     themselves. If they accept, they enable the `meta-freescale` fragment
     `freescale-layer/eula/accept-fsl-eula` in their own build directory
-    (step 3 of the build procedure). Nothing committed to this
+    (step 6 of the build procedure). Nothing committed to this
     repo may set `ACCEPT_FSL_EULA`, enable that fragment, or record anyone's
     acceptance. Agents never enable the fragment.
     Enabling the fragment only changes `$BUILDDIR/conf/toolcfg.conf`
-    (step 3 of the build procedure). The build
+    (step 6 of the build procedure). The build
     directory is outside this repo (`~/yocto-builds/imx93-frdm/build`,
     D10), and `.gitignore` excludes `bitbake-builds/`, where
     `bitbake-setup` would put it if run from the repo root without the
@@ -101,8 +101,7 @@ meta-adtf/
 - The fragment `adtf/board/imx93-frdm` holds the build configuration
   that everyone shares: `MACHINE`, `DISTRO`, the license policy
   (`INCOMPATIBLE_LICENSE` and its two exceptions from D1), and removing
-  the Wi-Fi machine features and `optee` (D15). See step 2 of the build
-  procedure.
+  the Wi-Fi machine features and `optee` (D15).
 - Only per-person settings live outside the repo: thread counts in
   `~/yocto-builds/site.conf` (D10), and the person's own EULA acceptance
   in `$BUILDDIR/conf/toolcfg.conf` (D6).
@@ -166,13 +165,18 @@ we use `bitbake-setup` instead to download the right repos.
   `build/` and `config/`. Layer clones, recipe downloads and sstate are
   shared under `~/yocto-builds` (`.bitbake-setup-downloads`,
   `.sstate-cache`, written into `~/yocto-builds/site.conf`).
+- Layers: `bitbake`, `openembedded-core`, `meta-yocto` (D21),
+  `meta-freescale` and `meta-adtf`; no `meta-imx`, `meta-nxp-*`,
+  `meta-qt6` and so on. `meta-openembedded` and `meta-arm` are not needed
+  for a minimal image (the dependency graph resolves without them).
 - Per-person settings that should survive `bitbake-setup update` go into
   `~/yocto-builds/site.conf` (created once, never overwritten) rather
   than `$BUILDDIR/conf/local.conf`.
 - `bitbake-setup` itself runs from `~/tools/bitbake` (D16). The build then
   uses the copy that `bitbake-setup` clones into
   `~/yocto-builds/imx93-frdm/layers/bitbake`, at the same commit.
-- Tested on 2026-11-27 (step 1 of the build procedure): `init` took
+- Tested on 2026-11-27 (`bitbake-setup init`, step 3 of the build
+  procedure): `init` took
   33 s and fetched 335 MB into `~/yocto-builds/.bitbake-setup-downloads`
   (62 MB of checkouts in `layers/`). `bblayers.conf` lists `meta-adtf` as
   `<repo>/meta-adtf/bitbake-setup/..`, and `ADTF_REPO_ROOT` resolves to
@@ -214,9 +218,8 @@ first on `PATH` there (D22). Being in the home directory, it is
 writable: BitBake writes `pyshtables.py` into its own installation
 directory (checked: `lib/bb/pysh/pyshtables.py`, ignored by BitBake's git,
 nothing written to the current directory), and the version can be
-switched with `git checkout` without a new container. To check it:
-`which bitbake` (expect `~/tools/bitbake/bin/bitbake`) and
-`bitbake --version` (expect 2.18.0).
+switched with `git checkout` without a new container. Step 1 of the
+build procedure checks it.
 
 D17. **We use the NXP BSP** (resolves Q5): `meta-freescale`'s `wrynose`
 branch only sets up the NXP BSP for this board (`IMX_DEFAULT_BSP = "nxp"`,
@@ -252,6 +255,10 @@ other recipes. Checked with `bitbake-getvar` on 2026-11-30.
 (`rm_work.bbclass` also never removes the output of kernel recipes on its
 own, line 167, so the `linux-imx` entry only makes the policy explicit.)
 When `meta-adtf` gets a `.bbappend` for another recipe, add it here.
+`rm_work` (`openembedded-core/meta/classes/rm_work.bbclass`, enabled in
+the fragment) deletes a recipe's work directory (unpacked sources and
+build objects, but not its `temp/` logs) once the recipe is built, which
+saves tens of GB.
 
 D21. **The distro is `poky`** (resolves Q4), the Yocto Project's
 reference distro from `meta-yocto/meta-poky` (MIT), set in the
@@ -357,7 +364,7 @@ Notes:
 - With the NXP BSP, `MACHINE_FEATURES` also includes `nxpiw612-sdio` and
   `nxpwifi-all-sdio`, which bring in `firmware-nxp-wifi`
   (`Proprietary`). This is not covered by D1 and must be kept
-  out (see step 2 of the build procedure).
+  out; the `meta-adtf` fragment removes these features (D8).
 - Both firmware archives can be downloaded from the NXP mirror
   (HTTP 200 on 2026-11-26).
 
@@ -398,6 +405,19 @@ Notes:
     `imx-seco-libs` patch, a comment in `imx-base.inc`, and the NXP SCR
     text file `SCR/SCR-6.6.3-1.0.0.txt`.
 
+### Parse and dependency graph (adtf2 container)
+
+Tested on 2026-11-27 in the older adtf2 container, with the sanity checks
+disabled because of its GCC 14 package conflict (D22)
+(`bitbake -R <file with INHERIT:remove = "sanity">`): `bitbake -p` took
+36 s (1136 recipe files, 159 skipped, 0 errors), and
+`bitbake -g core-image-minimal` took 9 s and listed 238 recipes. The
+license policy works: `firmware-ele-imx` and `imx-boot-firmware-files`
+are kept, `firmware-nxp-wifi` and the full `firmware-imx` are skipped,
+OP-TEE is gone, and the boot chain is `imx-atf`, `u-boot-imx`,
+`imx-boot` and `linux-imx`. Listing the `LICENSE` of all 238 recipes
+found no other proprietary one.
+
 ### Shallow submodules
 
 Tested by an agent on 2026-11-27 with a throwaway parent repo and the
@@ -427,6 +447,10 @@ Tested by an agent on 2026-11-27 with a throwaway parent repo and the
   the full history (same mechanism as above; not tested separately).
 - Both servers allow fetching a commit by its hash with `--depth 1`.
 
+Getting the `linux` submodule on a fresh clone of this repo with
+`git submodule update --init --depth 1 --checkout linux` (2026-11-30):
+one commit at `6e694eda4`, 94 s, 286 MB of git data.
+
 This matters for `linux`. Right now its pinned commit is the tip of
 `lf-6.18.y`, the default branch of nxp-imx/linux-imx, so even a plain
 `git submodule update --init` would give a shallow clone. As soon as NXP
@@ -436,159 +460,119 @@ download the full kernel history (several GB). Hence `update = none` for
 
 ## Build procedure
 
-Steps 1 and 4 have been tested in the older adtf2 container, step 4 with
-a workaround (D22). Commands run from the root of this repo unless stated
-otherwise.
+Run the commands from the root of this repo, inside the adtf3 container
+(D22), unless a step says otherwise.
 
-**Layer set:** `bitbake` and `openembedded-core` at tag `yocto-6.0.2`
-("wrynose", the revisions `imx-6.18.37-2.1.0.xml` pins), `meta-yocto` at
-`yocto-6.0.2` for the `poky` distro (MIT, D21),
-`meta-freescale` on `wrynose` (D5), and `meta-adtf` (D8). No `meta-imx`,
-`meta-nxp-*`, `meta-qt6`, `meta-browser` and so on. `meta-openembedded`
-and `meta-arm` are not needed for a minimal image; they are only added if
-parsing shows they are required.
+1. **Check the prerequisites.**
 
-**Linux source** (D9): after cloning this repo, get the `linux` submodule
-with exactly this command (a plain `git submodule update --init` or
-`git clone --recurse-submodules` skips it, see "Shallow submodules"):
+   ```
+   which bitbake bitbake-setup && bitbake --version \
+       && bitbake-setup settings list | grep top-dir
+   ```
 
-```
-git submodule update --init --depth 1 --checkout linux
-```
+   Expect `~/tools/bitbake/bin/…` for both tools, BitBake 2.18.0, and
+   `top-dir-prefix /home/ubuntu` and `top-dir-name yocto-builds`. The
+   adtf3 Dockerfile sets these up (D16, D22); `bitbake-setup` in step 3
+   depends on them.
 
-Tested on a fresh clone of this repo on 2026-11-30: one commit at
-`6e694eda4`, 94 s, 286 MB of git data.
+2. **Get the TF-A and Linux sources.**
 
-**Directory layout** (D10): top directory `~/yocto-builds`, setup
-directory `~/yocto-builds/imx93-frdm` with `layers/`, `build/` and
-`config/`; downloads in `~/yocto-builds/.bitbake-setup-downloads` and
-sstate in `~/yocto-builds/.sstate-cache`, shared by all setups.
+   ```
+   git submodule update --init imx-atf
+   git submodule update --init --depth 1 --checkout linux
+   ```
 
-**Prerequisites** (D22): the adtf3 container's Dockerfile installs
-BitBake into `~/tools/bitbake`, puts `~/tools/bitbake/bin` on `PATH`, and
-sets `bitbake-setup`'s top directory to `~/yocto-builds` (in
-`~/.config/bitbake-setup/settings.conf`).
+   The build compiles TF-A and Linux from these submodules (D9, D18).
+   `linux` needs its own command: a plain `git submodule update` skips it,
+   so that nobody downloads the full kernel history by accident
+   ("Shallow submodules").
 
-1. **Set up the layers and the build directory** (once), using the
-   configuration `meta-adtf/bitbake-setup/imx93-frdm.conf.json` (D10):
+3. **Set up the layers and the build directory** (once).
 
    ```
    bitbake-setup init --non-interactive --no-init-vscode \
        meta-adtf/bitbake-setup/imx93-frdm.conf.json
    ```
 
-   `--no-init-vscode` stops it from generating a VS Code workspace, which
-   it otherwise does whenever the `code` command exists (the container
-   has the VS Code CLI).
+   Clones the pinned layers into `~/yocto-builds/imx93-frdm/layers`,
+   creates the build directory `~/yocto-builds/imx93-frdm/build` with
+   `meta-adtf` in its `bblayers.conf`, and enables the fragment
+   `adtf/board/imx93-frdm` (D8, D10). `--no-init-vscode` stops it from
+   generating a VS Code workspace, which it otherwise does because the
+   container has the `code` command.
 
-   This clones the layers into `~/yocto-builds/imx93-frdm/layers`, writes
-   `bblayers.conf`, and enables the fragment `adtf/board/imx93-frdm`.
-   Then, in every new shell:
+4. **Enter the build environment** (in every new shell).
 
    ```
    source ~/yocto-builds/imx93-frdm/build/init-build-env
-   which bitbake  # expect ~/yocto-builds/imx93-frdm/layers/bitbake/bin/bitbake
    ```
 
-   This exports `BUILDDIR=~/yocto-builds/imx93-frdm/build` (and sets
-   `BBPATH` to the same directory, `scripts/oe-buildenv-internal` in
-   `openembedded-core`), puts the setup's own BitBake copy (same commit as
-   `~/tools/bitbake`) first on `PATH`, and changes into `$BUILDDIR`. The
-   later steps refer to `$BUILDDIR`.
+   Exports `BUILDDIR=~/yocto-builds/imx93-frdm/build` and sets `BBPATH`
+   to it, puts the setup's own copy of BitBake first on `PATH`, and
+   changes into `$BUILDDIR`. All later steps need this.
 
-2. **Configuration.** The shared configuration is committed in the
-   fragment `meta-adtf/conf/fragments/board/imx93-frdm.conf` (D8), which
-   step 1 enables.
-
-   `rm_work` (`openembedded-core/meta/classes/rm_work.bbclass`) deletes
-   each recipe's work directory (unpacked sources and build objects, but
-   not its `temp/` logs) once the recipe is built. It saves tens of GB.
-   Recipes listed in `RM_WORK_EXCLUDE` keep theirs; the fragment lists
-   `linux-imx` and `imx-atf` (D20).
-
-   Per person, in `~/yocto-builds/site.conf`, below the `DL_DIR` and
-   `SSTATE_DIR` lines that `bitbake-setup` writes there:
+5. **Set the build's parallelism** (once).
 
    ```
-   BB_NUMBER_THREADS = "12"
-   PARALLEL_MAKE = "-j 12"
+   printf 'BB_NUMBER_THREADS = "12"\nPARALLEL_MAKE = "-j 12"\n' \
+       >> ~/yocto-builds/site.conf
    ```
 
-3. **Accept the NXP EULA** for this build directory, only if you have read
+   Limits BitBake to 12 parallel tasks and 12 compiler jobs each, so that
+   the build fits in the container's 24 GiB of RAM. `site.conf` is
+   per-person and survives `bitbake-setup update` (D10).
+
+6. **Accept the NXP EULA**, only if you have read
    `~/yocto-builds/imx93-frdm/layers/meta-freescale/EULA` and accept it
-   yourself (D6):
+   yourself (D6).
 
    ```
    bitbake-config-build enable-fragment freescale-layer/eula/accept-fsl-eula
    ```
 
-   This changes only one file, `$BUILDDIR/conf/toolcfg.conf`, which is
-   `~/yocto-builds/imx93-frdm/build/conf/toolcfg.conf`. The file is chosen
-   by the environment, not by the current directory: the default
-   `--confpath` of `bitbake-config-build` is `$BBPATH/conf/toolcfg.conf`,
-   and step 1's `init-build-env` set `BBPATH` to `$BUILDDIR`. So run it in
-   a shell where that `init-build-env` was sourced. It adds the
-   fragment's name to the `OE_FRAGMENTS += "…"` line, next to
-   `adtf/board/imx93-frdm` from step 1. Nothing is downloaded or built.
-   From then on, every BitBake run in this build directory parses
-   `meta-freescale/conf/fragments/eula/accept-fsl-eula.conf`, which sets
-   `ACCEPT_FSL_EULA = "1"` (`openembedded-core/meta/conf/bitbake.conf`
-   includes `conf/toolcfg.conf` and then applies `addfragments`). To check
-   and to undo:
+   Adds the fragment to `$BUILDDIR/conf/toolcfg.conf` (found through
+   `BBPATH`, so step 4 must have been run in this shell), which makes
+   every later BitBake run set `ACCEPT_FSL_EULA = "1"`. Without it, the
+   build stops when it unpacks the ELE and DDR firmware. Nothing else
+   changes; `bitbake-config-build disable-fragment` with the same name
+   undoes it.
+
+7. **Check the configuration before the long build.**
 
    ```
-   bitbake-getvar ACCEPT_FSL_EULA
-   bitbake-config-build disable-fragment freescale-layer/eula/accept-fsl-eula
+   bitbake -p && bitbake -g core-image-minimal
    ```
 
-4. **Check before the long build**: parse, and compute the dependency
-   graph:
+   Parses all recipes and computes the image's dependency graph, writing
+   `pn-buildlist` and `task-depends.dot` into the current directory. It
+   fails within a minute if the configuration is broken, or if the image
+   needs a recipe that the license policy skips (D2, D8).
 
-   ```
-   bitbake -p
-   bitbake -g core-image-minimal
-   ```
-
-   `-g` writes `pn-buildlist` and `task-depends.dot` into the current
-   directory. Tested on 2026-11-27 in the adtf2 container, with the sanity
-   checks disabled because of its GCC 14 package conflict (D22)
-   (`bitbake -R <file with INHERIT:remove = "sanity">`): parsing took
-   36 s (1136 recipe files, 159 skipped, 0 errors), and `-g` took 9 s and
-   listed 238 recipes. The license policy works: `firmware-ele-imx` and
-   `imx-boot-firmware-files` are kept, `firmware-nxp-wifi` and the full
-   `firmware-imx` are skipped, OP-TEE is gone, and the boot chain is
-   `imx-atf`, `u-boot-imx`, `imx-boot` and `linux-imx`. A recipe whose
-   license is incompatible is skipped, and the graph would fail if the
-   image needed one, so the two exceptions are the only proprietary
-   recipes in the build.
-
-5. **Build** (D14), in `tmux` or with `nohup`, because it takes hours:
+8. **Build the image** (in `tmux` or with `nohup`; it takes hours).
 
    ```
    bitbake core-image-minimal 2>&1 | tee build-core-image-minimal.log
    ```
 
-6. **Review licenses after the build**: the rootfs's
+   Builds `core-image-minimal` (D14) and puts the results into
+   `$BUILDDIR/tmp/deploy/images/imx93-11x11-lpddr4x-frdm/`
+   (`openembedded-core`'s default `DEPLOY_DIR_IMAGE`): the SD card image
+   `core-image-minimal-*.wic.zst` with its `.bmap`, and the boot image
+   `imx-boot`/`flash.bin`. Getting them onto the board is out of scope
+   for now (D12).
+
+9. **Review the licenses of the result.**
 
    ```
-   ~/yocto-builds/imx93-frdm/build/tmp/deploy/licenses/<image>/license.manifest
+   L=$BUILDDIR/tmp/deploy/licenses/imx93_11x11_lpddr4x_frdm
+   grep -h -B3 '^LICENSE: .*Proprietary' \
+       $L/core-image-minimal-imx93-11x11-lpddr4x-frdm.rootfs/*.manifest
    ```
 
-   and the recipes that went into `imx-boot`/`flash.bin`.
-
-**Output:**
-
-```
-~/yocto-builds/imx93-frdm/build/tmp/deploy/images/imx93-11x11-lpddr4x-frdm/
-```
-
-containing `core-image-minimal-*.wic.zst` (+ `.bmap`) and the boot image
-`imx-boot` / `flash.bin`. The path is `openembedded-core`'s default:
-`TMPDIR ?= "${TOPDIR}/tmp"` (`TOPDIR` is the build directory),
-`DEPLOY_DIR ?= "${TMPDIR}/deploy"` and
-`DEPLOY_DIR_IMAGE ?= "${DEPLOY_DIR}/images/${MACHINE}"`
-(`meta/conf/bitbake.conf`); neither `poky` nor our configuration changes
-it. Getting the images onto the board is out of scope for now (D12).
+   Lists every package with a proprietary license in the root filesystem
+   (`license.manifest`) and among the files deployed for the image
+   (`image_license.manifest`). Expect only `firmware-ele-imx` and
+   `imx-boot-firmware-files` (D1, D2).
 
 ## Open questions
 
