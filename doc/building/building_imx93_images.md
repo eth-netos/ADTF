@@ -72,7 +72,7 @@ owner asks for it explicitly.
 - **Our own layer:** committed directly in this repo: `meta-adtf` (D8).
 - **Layers and BitBake, unmodified:** not submodules. A layer setup tool
   puts them on disk at pinned versions (`bitbake-setup`, D10):
-  `bitbake`, `openembedded-core`, `meta-yocto` (if poky, Q4),
+  `bitbake`, `openembedded-core`, `meta-yocto` (for poky, D21),
   `meta-freescale`.
 - **Recipe sources we don't modify:** downloaded by BitBake: U-Boot,
   `imx-mkimage`, the firmware, GCC, BusyBox and so on.
@@ -251,6 +251,14 @@ other recipes. Checked with `bitbake-getvar` on 2026-11-30.
 own, line 167, so the `linux-imx` entry only makes the policy explicit.)
 When `meta-adtf` gets a `.bbappend` for another recipe, add it here.
 
+D21. **The distro is `poky`** (resolves Q4), the Yocto Project's
+reference distro from `meta-yocto/meta-poky` (MIT), set in the
+`meta-adtf` fragment. In our setup it gives `sysvinit` as the init system
+(`nodistro` would default to `systemd`), `glibc`, `rpm` as the build's
+internal package format, and hash equivalence (`OEEquivHash`), which
+helps reuse cached results after small changes. Checked with
+`bitbake-getvar` on 2026-11-30.
+
 ## Verified facts
 
 Checked by an agent on 2026-11-26. Facts about `meta-freescale` refer to
@@ -403,13 +411,13 @@ download the full kernel history (several GB). Hence `update = none` for
 
 ## Build procedure
 
-Incomplete: the distro depends on Q4, and step 6 currently needs a
-workaround (Q16). Steps 1, 3 and 6 have been tested.
-Commands run from the root of this repo unless stated otherwise.
+Incomplete: step 6 currently needs a workaround (Q16). Steps 1, 3 and 6
+have been tested. Commands run from the root of this repo unless stated
+otherwise.
 
 **Layer set:** `bitbake` and `openembedded-core` at tag `yocto-6.0.2`
 ("wrynose", the revisions `imx-6.18.37-2.1.0.xml` pins), `meta-yocto` at
-`yocto-6.0.2` for the `poky` distro (MIT, only if Q4 = poky),
+`yocto-6.0.2` for the `poky` distro (MIT, D21),
 `meta-freescale` on `wrynose` (D5), and `meta-adtf` (D8). No `meta-imx`,
 `meta-nxp-*`, `meta-qt6`, `meta-browser` and so on. `meta-openembedded`
 and `meta-arm` are not needed for a minimal image; they are only added if
@@ -578,9 +586,6 @@ containing `core-image-minimal-*.wic.zst` (+ `.bmap`) and the boot image
 it. Getting the images onto the board is out of scope for now (D12).
 
 ## Open questions
-
-Q4. **Distro:** `poky` (needs `meta-yocto`, well tested) or `nodistro`
-    (OE-core only, fewer layers)? Proposal: `poky`.
 
 Q16. **Host package conflict in the container:** OE's sanity check fails
      with "libgcc-14-dev is installed and not libstdc++-14-dev which will
