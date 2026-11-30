@@ -137,7 +137,37 @@ bash /tmp/install-claude.sh
 
 Run `claude auth login` once and use your browser to get an authentication key and paste it in the terminal. This key is the only secret that needs to be inside the container.
 
-To start a remote-control session that can be opened in the browser as well as on the smartphone app, cd into the directory that this session should work in, and run
+Still in the container, do:
+
+```
+mkdir ~/repos
+cd ~/repos
+git init -b main --bare ADTF.git
+```
+
+This creates a bare git repo that can be used as a "hub" inside the container in case several agents' clones need to share or synchronize their work. It can also be used to get the code back onto your laptop, and onto GitHub or GitLab from there.
+
+Now, on your laptop, assuming you have already cloned the ADTF repo, cd into it, and add the bare hub repo in the container as a remote:
+
+```
+git remote add adtf3-sandbox username@yourserver:/home/ubuntu/repos/ADTF.git
+git config remote.adtf3-sandbox.uploadpack  'docker exec -i "$(whoami)-adtf3-sandbox" /usr/bin/git-upload-pack'
+git config remote.adtf3-sandbox.receivepack 'docker exec -i "$(whoami)-adtf3-sandbox" /usr/bin/git-receive-pack'
+```
+
+And push it from the laptop into the container on the server:
+
+```
+git push adtf3-sandbox main
+```
+
+And again in the container: Clone the bare hub repo into a working copy for the first feature (`feat1`) you want to implement:
+
+```
+git clone ~/repos/ADTF.git ~/repos/ADTF-feat1
+```
+
+To start a remote-control session that can be opened in the browser as well as on the smartphone app, cd into the directory that this session should work in (easiest: `~/repos/`), and run
 
 ```
 claude remote-control --permission-mode auto
