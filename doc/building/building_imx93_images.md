@@ -532,6 +532,9 @@ Run the commands from the root of this repo, inside the adtf3 container
    bitbake-config-build enable-fragment freescale-layer/eula/accept-fsl-eula
    ```
 
+   The name is not a path: `freescale-layer` is `meta-freescale`'s layer
+   name, and `eula/accept-fsl-eula` means the file
+   `layers/meta-freescale/conf/fragments/eula/accept-fsl-eula.conf`.
    Adds the fragment to `$BUILDDIR/conf/toolcfg.conf` (found through
    `BBPATH`, so step 4 must have been run in this shell), which makes
    every later BitBake run set `ACCEPT_FSL_EULA = "1"`. Without it, the
