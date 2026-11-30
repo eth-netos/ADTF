@@ -10,7 +10,7 @@
 	branch = lf_v2.14
 [submodule "linux"]
 	path = linux
-	url = https://github.com/Freescale/linux-fslc.git
-	branch = 6.18-2.1.x-imx
+	url = https://github.com/nxp-imx/linux-imx.git
+	branch = lf-6.18.y
 	shallow = true
 	update = none
