@@ -3,12 +3,12 @@
 Living planning document: decisions, verified facts, the build procedure,
 and open questions. Nothing has been built yet.
 
-Status as of 2026-11-30: planning; BitBake is downloaded to
-`~/tools/bitbake` (D16); `meta-adtf` has its `layer.conf`, fragment,
-`bitbake-setup` configuration and the `.bbappend` files for TF-A and
-Linux; steps 1, 3 and 6 of the build procedure have been tested (with a
-workaround for Q16), and TF-A and Linux fetch and unpack from their
-submodules; no build started.
+Status as of 2026-11-30: planning; `meta-adtf` has its `layer.conf`,
+fragment, `bitbake-setup` configuration and the `.bbappend` files for
+TF-A and Linux. Steps 1 and 4 of the build procedure have been tested in
+the older adtf2 container (step 4 with a workaround), and TF-A and Linux
+fetch and unpack from their submodules. Builds will run in the new adtf3
+container (D22), which has not been built yet; no build started.
 
 Decisions (D…) and open questions (Q…) keep their numbers. A resolved
 question is removed from "Open questions" and becomes a decision that names
@@ -41,11 +41,11 @@ D6. **The NXP EULA is never accepted in this repository** (resolves Q1).
     Each person who builds reads `meta-freescale/EULA` and decides for
     themselves. If they accept, they enable the `meta-freescale` fragment
     `freescale-layer/eula/accept-fsl-eula` in their own build directory
-    (step 5 of the build procedure). Nothing committed to this
+    (step 3 of the build procedure). Nothing committed to this
     repo may set `ACCEPT_FSL_EULA`, enable that fragment, or record anyone's
     acceptance. Agents never enable the fragment.
     Enabling the fragment only changes `$BUILDDIR/conf/toolcfg.conf`
-    (step 5 of the build procedure). The build
+    (step 3 of the build procedure). The build
     directory is outside this repo (`~/yocto-builds/imx93-frdm/build`,
     D10), and `.gitignore` excludes `bitbake-builds/`, where
     `bitbake-setup` would put it if run from the repo root without the
@@ -101,7 +101,7 @@ meta-adtf/
 - The fragment `adtf/board/imx93-frdm` holds the build configuration
   that everyone shares: `MACHINE`, `DISTRO`, the license policy
   (`INCOMPATIBLE_LICENSE` and its two exceptions from D1), and removing
-  the Wi-Fi machine features and `optee` (D15). See step 4 of the build
+  the Wi-Fi machine features and `optee` (D15). See step 2 of the build
   procedure.
 - Only per-person settings live outside the repo: thread counts in
   `~/yocto-builds/site.conf` (D10), and the person's own EULA acceptance
@@ -172,7 +172,7 @@ we use `bitbake-setup` instead to download the right repos.
 - `bitbake-setup` itself runs from `~/tools/bitbake` (D16). The build then
   uses the copy that `bitbake-setup` clones into
   `~/yocto-builds/imx93-frdm/layers/bitbake`, at the same commit.
-- Tested on 2026-11-27 (step 3 of the build procedure): `init` took
+- Tested on 2026-11-27 (step 1 of the build procedure): `init` took
   33 s and fetched 335 MB into `~/yocto-builds/.bitbake-setup-downloads`
   (62 MB of checkouts in `layers/`). `bblayers.conf` lists `meta-adtf` as
   `<repo>/meta-adtf/bitbake-setup/..`, and `ADTF_REPO_ROOT` resolves to
@@ -209,12 +209,14 @@ simpler.
 D16. **BitBake tools come from `~/tools/bitbake`, never from
 `/opt/bitbake`.** `~/tools/bitbake` is a full clone of
 https://github.com/openembedded/bitbake, checked out at `yocto-6.0.2`
-(`acfe02fa3`, BitBake 2.18.0), and goes first on `PATH` (step 1 of the
-build procedure). This works the same in a future container without
-`/opt/bitbake`, lets BitBake write `pyshtables.py` into its own
-installation directory (checked: `lib/bb/pysh/pyshtables.py`, ignored by
-BitBake's git, nothing written to the current directory), and allows
-switching versions with `git checkout` without a new container.
+(`acfe02fa3`, BitBake 2.18.0), installed by the adtf3 Dockerfile and
+first on `PATH` there (D22). Being in the home directory, it is
+writable: BitBake writes `pyshtables.py` into its own installation
+directory (checked: `lib/bb/pysh/pyshtables.py`, ignored by BitBake's git,
+nothing written to the current directory), and the version can be
+switched with `git checkout` without a new container. To check it:
+`which bitbake` (expect `~/tools/bitbake/bin/bitbake`) and
+`bitbake --version` (expect 2.18.0).
 
 D17. **We use the NXP BSP** (resolves Q5): `meta-freescale`'s `wrynose`
 branch only sets up the NXP BSP for this board (`IMX_DEFAULT_BSP = "nxp"`,
@@ -258,6 +260,29 @@ reference distro from `meta-yocto/meta-poky` (MIT), set in the
 internal package format, and hash equivalence (`OEEquivHash`), which
 helps reuse cached results after small changes. Checked with
 `bitbake-getvar` on 2026-11-30.
+
+D22. **Builds run in the adtf3 container**
+(`setup/adtf3-sandbox/docker/Dockerfile`, resolves Q16). Its Dockerfile:
+
+- installs `g++-14`, a complete GCC 14 next to the default GCC 13. In the
+  older adtf2 container, `emacs-nox` pulled in `libgcc-14-dev` (through
+  `libgccjit0`) without `libstdc++-14-dev`, so clang picked an incomplete
+  GCC 14 and OE's sanity check failed ("libgcc-14-dev is installed and not
+  libstdc++-14-dev which will break clang native compiles");
+- installs CBMC 6.8.0 from its upstream `.deb` instead of Ubuntu's
+  outdated package (checked: no package dependencies, only the standard
+  C/C++ runtime libraries, `cbmc --version` prints 6.8.0);
+- installs all non-apt software as the `ubuntu` user into `/home/ubuntu`:
+  Rust (`~/.cargo`, `~/.rustup`), Elan (`~/.elan`), Rosette (Racket user
+  scope), `uuu` and the VS Code CLI (`~/.local/bin`), and BitBake
+  (`~/tools/bitbake`, D16), and sets `bitbake-setup`'s top directory to
+  `~/yocto-builds`.
+
+At runtime `/home/ubuntu` is a volume. Docker copies the image's
+`/home/ubuntu` into it only when the container is created with an empty
+home volume (seen in the adtf2 container: its `~/.bashrc` and `~/.profile`
+carry the image's timestamps). Rebuilding the image does not update an
+existing home volume.
 
 ## Verified facts
 
@@ -332,7 +357,7 @@ Notes:
 - With the NXP BSP, `MACHINE_FEATURES` also includes `nxpiw612-sdio` and
   `nxpwifi-all-sdio`, which bring in `firmware-nxp-wifi`
   (`Proprietary`). This is not covered by D1 and must be kept
-  out (see step 4 of the build procedure).
+  out (see step 2 of the build procedure).
 - Both firmware archives can be downloaded from the NXP mirror
   (HTTP 200 on 2026-11-26).
 
@@ -411,8 +436,8 @@ download the full kernel history (several GB). Hence `update = none` for
 
 ## Build procedure
 
-Incomplete: step 6 currently needs a workaround (Q16). Steps 1, 3 and 6
-have been tested. Commands run from the root of this repo unless stated
+Steps 1 and 4 have been tested in the older adtf2 container, step 4 with
+a workaround (D22). Commands run from the root of this repo unless stated
 otherwise.
 
 **Layer set:** `bitbake` and `openembedded-core` at tag `yocto-6.0.2`
@@ -439,33 +464,12 @@ directory `~/yocto-builds/imx93-frdm` with `layers/`, `build/` and
 `config/`; downloads in `~/yocto-builds/.bitbake-setup-downloads` and
 sstate in `~/yocto-builds/.sstate-cache`, shared by all setups.
 
-1. **Get BitBake** (once per home directory, D16; done on 2026-11-27):
+**Prerequisites** (D22): the adtf3 container's Dockerfile installs
+BitBake into `~/tools/bitbake`, puts `~/tools/bitbake/bin` on `PATH`, and
+sets `bitbake-setup`'s top directory to `~/yocto-builds` (in
+`~/.config/bitbake-setup/settings.conf`).
 
-   ```
-   mkdir -p ~/tools
-   git clone https://github.com/openembedded/bitbake.git ~/tools/bitbake
-   git -C ~/tools/bitbake checkout yocto-6.0.2
-   ```
-
-   In every new shell (or in `~/.bashrc`), put it first on `PATH`, then
-   check that it is the one found and that it has the right version:
-
-   ```
-   export PATH="$HOME/tools/bitbake/bin:$PATH"
-   which bitbake bitbake-setup  # expect ~/tools/bitbake/bin/... for both
-   bitbake --version            # expect: BitBake Build Tool Core version 2.18.0
-   git -C ~/tools/bitbake describe --tags   # expect: yocto-6.0.2
-   ```
-
-2. **Tell `bitbake-setup` where the top directory is** (once per person,
-   stored in `~/.config/bitbake-setup/settings.conf`):
-
-   ```
-   bitbake-setup settings set --global default top-dir-prefix "$HOME"
-   bitbake-setup settings set --global default top-dir-name yocto-builds
-   ```
-
-3. **Set up the layers and the build directory** (once), using the
+1. **Set up the layers and the build directory** (once), using the
    configuration `meta-adtf/bitbake-setup/imx93-frdm.conf.json` (D10):
 
    ```
@@ -492,9 +496,9 @@ sstate in `~/yocto-builds/.sstate-cache`, shared by all setups.
    `~/tools/bitbake`) first on `PATH`, and changes into `$BUILDDIR`. The
    later steps refer to `$BUILDDIR`.
 
-4. **Configuration.** The shared configuration is committed in the
+2. **Configuration.** The shared configuration is committed in the
    fragment `meta-adtf/conf/fragments/board/imx93-frdm.conf` (D8), which
-   step 3 enables.
+   step 1 enables.
 
    `rm_work` (`openembedded-core/meta/classes/rm_work.bbclass`) deletes
    each recipe's work directory (unpacked sources and build objects, but
@@ -510,7 +514,7 @@ sstate in `~/yocto-builds/.sstate-cache`, shared by all setups.
    PARALLEL_MAKE = "-j 12"
    ```
 
-5. **Accept the NXP EULA** for this build directory, only if you have read
+3. **Accept the NXP EULA** for this build directory, only if you have read
    `~/yocto-builds/imx93-frdm/layers/meta-freescale/EULA` and accept it
    yourself (D6):
 
@@ -522,10 +526,10 @@ sstate in `~/yocto-builds/.sstate-cache`, shared by all setups.
    `~/yocto-builds/imx93-frdm/build/conf/toolcfg.conf`. The file is chosen
    by the environment, not by the current directory: the default
    `--confpath` of `bitbake-config-build` is `$BBPATH/conf/toolcfg.conf`,
-   and step 3's `init-build-env` set `BBPATH` to `$BUILDDIR`. So run it in
+   and step 1's `init-build-env` set `BBPATH` to `$BUILDDIR`. So run it in
    a shell where that `init-build-env` was sourced. It adds the
    fragment's name to the `OE_FRAGMENTS += "…"` line, next to
-   `adtf/board/imx93-frdm` from step 3. Nothing is downloaded or built.
+   `adtf/board/imx93-frdm` from step 1. Nothing is downloaded or built.
    From then on, every BitBake run in this build directory parses
    `meta-freescale/conf/fragments/eula/accept-fsl-eula.conf`, which sets
    `ACCEPT_FSL_EULA = "1"` (`openembedded-core/meta/conf/bitbake.conf`
@@ -537,7 +541,7 @@ sstate in `~/yocto-builds/.sstate-cache`, shared by all setups.
    bitbake-config-build disable-fragment freescale-layer/eula/accept-fsl-eula
    ```
 
-6. **Check before the long build**: parse, and compute the dependency
+4. **Check before the long build**: parse, and compute the dependency
    graph:
 
    ```
@@ -546,8 +550,9 @@ sstate in `~/yocto-builds/.sstate-cache`, shared by all setups.
    ```
 
    `-g` writes `pn-buildlist` and `task-depends.dot` into the current
-   directory. Tested on 2026-11-27, with the sanity checks disabled for
-   Q16 (`bitbake -R <file with INHERIT:remove = "sanity">`): parsing took
+   directory. Tested on 2026-11-27 in the adtf2 container, with the sanity
+   checks disabled because of its GCC 14 package conflict (D22)
+   (`bitbake -R <file with INHERIT:remove = "sanity">`): parsing took
    36 s (1136 recipe files, 159 skipped, 0 errors), and `-g` took 9 s and
    listed 238 recipes. The license policy works: `firmware-ele-imx` and
    `imx-boot-firmware-files` are kept, `firmware-nxp-wifi` and the full
@@ -557,13 +562,13 @@ sstate in `~/yocto-builds/.sstate-cache`, shared by all setups.
    image needed one, so the two exceptions are the only proprietary
    recipes in the build.
 
-7. **Build** (D14), in `tmux` or with `nohup`, because it takes hours:
+5. **Build** (D14), in `tmux` or with `nohup`, because it takes hours:
 
    ```
    bitbake core-image-minimal 2>&1 | tee build-core-image-minimal.log
    ```
 
-8. **Review licenses after the build**: the rootfs's
+6. **Review licenses after the build**: the rootfs's
 
    ```
    ~/yocto-builds/imx93-frdm/build/tmp/deploy/licenses/<image>/license.manifest
@@ -587,19 +592,4 @@ it. Getting the images onto the board is out of scope for now (D12).
 
 ## Open questions
 
-Q16. **Host package conflict in the container:** OE's sanity check fails
-     with "libgcc-14-dev is installed and not libstdc++-14-dev which will
-     break clang native compiles". `emacs-nox` in
-     `setup/adtf2-sandbox/docker/Dockerfile` pulls in `libgccjit0`, which
-     depends on `libgcc-14-dev`, while the compiler is GCC 13. clang uses
-     the newest GCC installation it finds, so it picks the incomplete
-     GCC 14 and lacks C++ headers; this also affects the container's own
-     `clang`, not only Yocto. It cannot be fixed inside the container
-     (read-only root filesystem, no root). Options for the Dockerfile
-     (Ubuntu 24.04 has no `build-essential`-like metapackage for GCC 14;
-     sizes from the noble package index, 2026-11-30):
-     (a) add `g++-14`, a complete GCC 14 C/C++ toolchain next to the
-     default GCC 13 (pulls in `gcc-14`, `cpp-14` and `libstdc++-14-dev`,
-     about 160 MB); (b) add only `libstdc++-14-dev` (21 MB); (c) drop
-     `emacs-nox`. Then rebuild the image and container. Proposal: (a).
-     Disabling the sanity checks is only a workaround for testing.
+None at the moment.
