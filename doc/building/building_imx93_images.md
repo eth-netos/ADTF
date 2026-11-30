@@ -591,9 +591,15 @@ Q16. **Host package conflict in the container:** OE's sanity check fails
      with "libgcc-14-dev is installed and not libstdc++-14-dev which will
      break clang native compiles". `emacs-nox` in
      `setup/adtf2-sandbox/docker/Dockerfile` pulls in `libgccjit0`, which
-     depends on `libgcc-14-dev`, while the compiler is GCC 13. This cannot
-     be fixed inside the container (read-only root filesystem, no root).
-     Options: add `libstdc++-14-dev` to the Dockerfile's package list, or
-     drop `emacs-nox`, then rebuild the image and container. Proposal: add
-     `libstdc++-14-dev`. Disabling the sanity checks is only a workaround
-     for testing.
+     depends on `libgcc-14-dev`, while the compiler is GCC 13. clang uses
+     the newest GCC installation it finds, so it picks the incomplete
+     GCC 14 and lacks C++ headers; this also affects the container's own
+     `clang`, not only Yocto. It cannot be fixed inside the container
+     (read-only root filesystem, no root). Options for the Dockerfile
+     (Ubuntu 24.04 has no `build-essential`-like metapackage for GCC 14;
+     sizes from the noble package index, 2026-11-30):
+     (a) add `g++-14`, a complete GCC 14 C/C++ toolchain next to the
+     default GCC 13 (pulls in `gcc-14`, `cpp-14` and `libstdc++-14-dev`,
+     about 160 MB); (b) add only `libstdc++-14-dev` (21 MB); (c) drop
+     `emacs-nox`. Then rebuild the image and container. Proposal: (a).
+     Disabling the sanity checks is only a workaround for testing.
