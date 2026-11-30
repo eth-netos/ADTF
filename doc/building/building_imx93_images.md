@@ -3,10 +3,12 @@
 Living planning document: decisions, verified facts, the build procedure,
 and open questions. Nothing has been built yet.
 
-Status as of 2026-11-27: planning; BitBake is downloaded to
-`~/tools/bitbake` (D16); `meta-adtf` has its `layer.conf`, fragment and
-`bitbake-setup` configuration; steps 1, 3 and 6 of the build procedure
-have been tested (with a workaround for Q16); no build started.
+Status as of 2026-11-30: planning; BitBake is downloaded to
+`~/tools/bitbake` (D16); `meta-adtf` has its `layer.conf`, fragment,
+`bitbake-setup` configuration and the `.bbappend` files for TF-A and
+Linux; steps 1, 3 and 6 of the build procedure have been tested (with a
+workaround for Q16), and TF-A and Linux fetch and unpack from their
+submodules; no build started.
 
 Decisions (D…) and open questions (Q…) keep their numbers. A resolved
 question is removed from "Open questions" and becomes a decision that names
@@ -92,7 +94,7 @@ meta-adtf/
   conf/fragments/board/imx93-frdm.conf   # committed build config
   bitbake-setup/imx93-frdm.conf.json     # layer setup (D10)
   recipes-bsp/imx-atf/imx-atf_%.bbappend         # D18
-  recipes-kernel/linux/<kernel recipe>_%.bbappend   # not yet, Q15
+  recipes-kernel/linux/linux-imx_%.bbappend       # D9
 ```
 
 - `.bbappend` files point recipes at our submodules.
@@ -113,49 +115,37 @@ meta-adtf/
 
 D9. **Linux is built from committed changes in the `linux` submodule,** in
 the same way as TF-A (D18; revised on 2026-11-30, before it used
-`externalsrc`, which builds uncommitted changes too). A `.bbappend` for
-the kernel recipe points its source at the submodule and builds the
-newest commit on a branch name set there; the recipe's own patches are
-applied. BitBake copies the submodule into `DL_DIR`, which is accepted.
-Which kernel recipe it applies to, and so the file name and variable,
-depends on Q15. For `linux-imx`:
+`externalsrc`, which builds uncommitted changes too). The file
+`meta-adtf/recipes-kernel/linux/linux-imx_%.bbappend` sets
+`LINUX_IMX_SRC` to `git://${ADTF_REPO_ROOT}/linux;protocol=file;…`,
+`SRCBRANCH` and `SRCREV = "${AUTOREV}"`, so BitBake builds the newest
+commit on `SRCBRANCH` in the submodule. Patches in the recipe's `SRC_URI`
+would still be applied (there are none at the pinned `meta-freescale`).
+BitBake copies the submodule into `DL_DIR`, which is accepted.
+`SRCBRANCH` is `lf-6.18.y` for now; before the first commit of our own in
+the submodule, we pick a new branch name and set it there.
+
+The submodule is https://github.com/nxp-imx/linux-imx, branch `lf-6.18.y`,
+at `6e694eda4` (Linux 6.18.37, tag `lf-6.18.37-2.1.0`, the commit the
+`linux-imx` recipe pins; D19). The human project owner added it on
+2026-11-30 (commit `53e1053`, replacing an earlier `linux` submodule of
+Freescale/linux-fslc):
 
 ```
-# meta-adtf/recipes-kernel/linux/linux-imx_%.bbappend
-LINUX_IMX_SRC = "git://${ADTF_REPO_ROOT}/linux;protocol=file;\
-branch=${SRCBRANCH}"
-SRCBRANCH = "6.18-2.1.x-imx"
-SRCREV = "${AUTOREV}"
-```
-
-The submodule tracks `https://github.com/Freescale/linux-fslc`, branch
-`6.18-2.1.x-imx`, starting at the commit the `linux-fslc-imx` recipe
-pins (`0eb3d176c`, Linux 6.18.65). The FRDM machine, however, builds
-`linux-imx` by default (see Q15).
-
-Tested on 2026-11-30 with these settings passed through `bitbake -R`
-(not committed, since Q15 is open): `bitbake -c unpack linux-imx` took
-46 s, fetched from the shallow submodule without problems, put a 281 MB
-copy into `DL_DIR` (`git2/<path of the submodule>`), and unpacked
-`0eb3d176c` (2.0 GB in the work directory).
-
-Added by an agent on 2026-11-27, at the human project owner's request:
-
-```
-git clone --depth 1 --branch 6.18-2.1.x-imx \
-    https://github.com/Freescale/linux-fslc.git linux
-git submodule add https://github.com/Freescale/linux-fslc.git linux
-git config -f .gitmodules submodule.linux.branch 6.18-2.1.x-imx
+git submodule add --depth 1 https://github.com/nxp-imx/linux-imx.git linux
+git config -f .gitmodules submodule.linux.branch lf-6.18.y
 git config -f .gitmodules submodule.linux.shallow true
 git config -f .gitmodules submodule.linux.update none
-git submodule absorbgitdirs linux
 ```
 
-`git submodule add --depth 1 -b 6.18-2.1.x-imx …` does not work: its
-shallow clone only fetches the default branch `7.2.x+fslc`, so the branch
-is not found. The `git clone` took 53 s and received 99264 objects,
-277 MiB (at 16 MiB/s); the result is 290 MB of git data and 1.8 GB in
-total on disk.
+`--depth 1` without `-b` works because `lf-6.18.y` is the repository's
+default branch. (With `-b`, `git submodule add --depth 1` fails for a
+non-default branch, because its shallow clone only fetches the default
+branch.)
+
+Tested on 2026-11-30: `bitbake -c unpack linux-imx` took 45 s, fetched
+from the shallow submodule, put a 277 MB copy into `DL_DIR`
+(`git2/<path of the submodule>`) and unpacked `6e694eda4`.
 
 D10. **Layers are set up with `bitbake-setup`** (resolves Q14), from our
 own configuration file committed at
@@ -245,6 +235,12 @@ new branch name and set it there.
   submodule into `DL_DIR` (`git2/<path of the submodule>`) and unpacked
   `af9eb2c17`.
 
+D19. **The kernel is `linux-imx`** (resolves Q15, option a), the recipe the
+FRDM machine configuration selects on `wrynose`
+(`PREFERRED_PROVIDER_virtual/kernel ?= "linux-imx"`): NXP's kernel of the
+`lf-6.18.37-2.1.0` release, from https://github.com/nxp-imx/linux-imx
+(`GPL-2.0-only`). The `linux` submodule holds this repository (D9).
+
 ## Verified facts
 
 Checked by an agent on 2026-11-26. Facts about `meta-freescale` refer to
@@ -310,7 +306,7 @@ Notes:
   https://github.com/nxp-imx/linux-imx, branch `lf-6.18.y`, commit
   `6e694eda4` (Linux 6.18.37, `GPL-2.0-only`). The other candidate,
   `linux-fslc-imx_6.18.bb` (Freescale/linux-fslc, `6.18-2.1.x-imx`,
-  6.18.65), is only the default for other i.MX machines (Q15).
+  6.18.65), is only the default for other i.MX machines (D19).
 - Source URLs: `linux-imx`, TF-A, U-Boot, `imx-mkimage` and OP-TEE set
   theirs with `?=` (`LINUX_IMX_SRC`, `ATF_SRC`, `UBOOT_SRC`,
   `IMX_MKIMAGE_SRC`, `OPTEE_OS_SRC`), so they can be replaced without
@@ -388,15 +384,17 @@ Tested by an agent on 2026-11-27 with a throwaway parent repo and the
   the full history (same mechanism as above; not tested separately).
 - Both servers allow fetching a commit by its hash with `--depth 1`.
 
-This matters for `linux`: the default branch of `Freescale/linux-fslc` is
-`7.2.x+fslc`, so a plain `git submodule update --init` would download the
-full history of `6.18-2.1.x-imx` (several GB). Hence `update = none` for
+This matters for `linux`. Right now its pinned commit is the tip of
+`lf-6.18.y`, the default branch of nxp-imx/linux-imx, so even a plain
+`git submodule update --init` would give a shallow clone. As soon as NXP
+pushes to `lf-6.18.y`, or our own branch is pinned, a plain update would
+download the full kernel history (several GB). Hence `update = none` for
 `linux` (D7).
 
 ## Build procedure
 
-Incomplete: the distro depends on Q4, the kernel on Q15, and step 6
-currently needs a workaround (Q16). Steps 1, 3 and 6 have been tested.
+Incomplete: the distro depends on Q4, and step 6 currently needs a
+workaround (Q16). Steps 1, 3 and 6 have been tested.
 Commands run from the root of this repo unless stated otherwise.
 
 **Layer set:** `bitbake` and `openembedded-core` at tag `yocto-6.0.2`
@@ -415,11 +413,8 @@ with exactly this command (a plain `git submodule update --init` or
 git submodule update --init --depth 1 --checkout linux
 ```
 
-Tested on a fresh clone of this repo on 2026-11-27: one commit at
-`0eb3d176c`, 70 s, 500 MB of git data. That is more than the 290 MB of a
-direct `git clone --depth 1 --branch 6.18-2.1.x-imx`, probably because
-git first clones the remote's default branch (`7.2.x+fslc`) at depth 1 and
-then fetches our commit, so it downloads two kernel snapshots.
+Tested on a fresh clone of this repo on 2026-11-30: one commit at
+`6e694eda4`, 94 s, 286 MB of git data.
 
 **Directory layout** (D10): top directory `~/yocto-builds`, setup
 directory `~/yocto-builds/imx93-frdm` with `layers/`, `build/` and
@@ -575,18 +570,6 @@ it. Getting the images onto the board is out of scope for now (D12).
 
 Q4. **Distro:** `poky` (needs `meta-yocto`, well tested) or `nodistro`
     (OE-core only, fewer layers)? Proposal: `poky`.
-
-Q15. **Which kernel?** On `wrynose`, the FRDM machine builds `linux-imx`
-     (nxp-imx/linux-imx `lf-6.18.y`, `6e694eda4`, Linux 6.18.37, the kernel
-     of NXP's `lf-6.18.37-2.1.0` release), but our `linux` submodule is
-     Freescale/linux-fslc `6.18-2.1.x-imx` (6.18.65, the source of
-     `linux-fslc-imx`). Options: (a) replace the submodule with
-     nxp-imx/linux-imx at `6e694eda4` and point `linux-imx` at it, i.e. the
-     kernel the machine configuration is made for; (b) keep the submodule
-     and add `PREFERRED_PROVIDER_virtual/kernel = "linux-fslc-imx"` to the
-     `meta-adtf` fragment, which wins over the machine's `?=` because
-     fragments are parsed before the machine configuration. Proposal: (a).
-     Replacing the submodule is done by the human project owner (D7).
 
 Q16. **Host package conflict in the container:** OE's sanity check fails
      with "libgcc-14-dev is installed and not libstdc++-14-dev which will
