@@ -4,7 +4,7 @@ We assume that you are working from a laptop and have a desktop or server machin
 This folder contains the few files that you will need on the host *outside* of the container. Start by copying them from your laptop to the host:
 
 ```
-rsync -avz --delete /your/path/to/ADTF/setup/adtf2-sandbox/ username@yourserver:/path/to/setupstuff/adtf2-sandbox/
+rsync -avz --delete /your/path/to/ADTF/setup/adtf3-sandbox/ username@yourserver:/path/to/setupstuff/adtf3-sandbox/
 ```
 
 Note that this command will delete files at the host path that are not in the source path (first argument).
@@ -14,7 +14,7 @@ Then ssh into the host and cd into the `docker` subfolder of this setup folder y
 In that directory, run
 
 ```
-docker build -t "$(whoami)-adtf2-image" .
+docker build -t "$(whoami)-adtf3-image" .
 ```
 
 Note that we prefix all names used by docker with `$(whoami)`, because on servers, the docker names of images, volumes and containers are one same namespace shared among all users.
@@ -26,26 +26,26 @@ In this example, we create the volume in our home folder:
 
 ```
 mkdir ~/docker-volumes/
-truncate -s 1T ~/docker-volumes/adtf2-volume.img
-mkfs.ext4 -E root_owner=1000:1000 ~/docker-volumes/adtf2-volume.img
-mkdir -p ~/docker-volumes/adtf2-mnt
-echo "$HOME/docker-volumes/adtf2-volume.img  $HOME/docker-volumes/adtf2-mnt  ext4  loop,nofail  0 0" | sudo tee -a /etc/fstab
-sudo mount $HOME/docker-volumes/adtf2-mnt
+truncate -s 1T ~/docker-volumes/adtf3-volume.img
+mkfs.ext4 -E root_owner=1000:1000 ~/docker-volumes/adtf3-volume.img
+mkdir -p ~/docker-volumes/adtf3-mnt
+echo "$HOME/docker-volumes/adtf3-volume.img  $HOME/docker-volumes/adtf3-mnt  ext4  loop,nofail  0 0" | sudo tee -a /etc/fstab
+sudo mount $HOME/docker-volumes/adtf3-mnt
 sudo systemctl daemon-reload # as per hint printed by mount
-cd ~/docker-volumes/adtf2-mnt/
+cd ~/docker-volumes/adtf3-mnt/
 sudo mkdir home-ubuntu tmp var-tmp
 sudo chown --reference=. home-ubuntu tmp var-tmp
 sudo chmod 1777 tmp var-tmp
 cd ~
 docker volume create --driver local \
-  --opt type=none --opt o=bind --opt device=$HOME/docker-volumes/adtf2-mnt \
-  "$(whoami)-adtf2-volume"
+  --opt type=none --opt o=bind --opt device=$HOME/docker-volumes/adtf3-mnt \
+  "$(whoami)-adtf3-volume"
 ```
 
 A few hundred gigabytes should probably suffice, but for convenience we just used 1T.
 The `truncate` command generates a sparse file, so it does not consume all the space up-front.
 Note: The `.img` file created by `truncate` has nothing to do with the docker "image", in docker language, that's a *volume*.
-Note also that `ls -lh ~/docker-volumes/adtf2-volume.img` shows the maximum size of the volume, and if you want to get the current actual size, you need to run `du -h ~/docker-volumes/adtf2-volume.img`.
+Note also that `ls -lh ~/docker-volumes/adtf3-volume.img` shows the maximum size of the volume, and if you want to get the current actual size, you need to run `du -h ~/docker-volumes/adtf3-volume.img`.
 
 To list your volumes, including the one just created:
 
@@ -58,15 +58,15 @@ This prints `.Options.device` whenever a custom path is configured, and falls ba
 Now, let's create and start the container:
 
 ```
-docker run -dit --init --name "$(whoami)-adtf2-sandbox" \
+docker run -dit --init --name "$(whoami)-adtf3-sandbox" \
   --cap-drop ALL --security-opt no-new-privileges \
   --pids-limit 4096 --memory 24g \
   --read-only \
   -p 127.0.0.1::8100 \
-  --mount type=volume,source="$(whoami)-adtf2-volume",target=/home/ubuntu,volume-subpath=home-ubuntu \
-  --mount type=volume,source="$(whoami)-adtf2-volume",target=/tmp,volume-subpath=tmp \
-  --mount type=volume,source="$(whoami)-adtf2-volume",target=/var/tmp,volume-subpath=var-tmp \
-  "$(whoami)-adtf2-image"
+  --mount type=volume,source="$(whoami)-adtf3-volume",target=/home/ubuntu,volume-subpath=home-ubuntu \
+  --mount type=volume,source="$(whoami)-adtf3-volume",target=/tmp,volume-subpath=tmp \
+  --mount type=volume,source="$(whoami)-adtf3-volume",target=/var/tmp,volume-subpath=var-tmp \
+  "$(whoami)-adtf3-image"
 ```
 
 Make sure you set the memory limit well below the available RAM on your host machine. If you ask an agent to write Lean proofs about assembly code, it is likely to call `simp` on expressions that unfold to such huge terms that Lean consumes seemingly unbounded amounts of RAM, which can lock up your container, and if the memory limit of the container is too big, it can also lock up your host so that you cannot even ssh into it anymore.
@@ -96,8 +96,8 @@ The above commands are all one-time setup commands. On the other hand, these are
 
 * `./new-shell.sh`: Creates a new shell inside the container (best used in a new tmux tab, tmux running on the host)
 * `./serve-web.sh`: Starts a server for a browser-based VS code UI, allowing you to inspect the code the agent is working on
-* `docker stop "$(whoami)-adtf2-sandbox"`: stops the container (needed eg if it ran out of memory), the volume persists
-* `docker start "$(whoami)-adtf2-sandbox"`: restarting the container (needed eg after `stop`, after a docker update that restarted docker, or after a host reboot)
+* `docker stop "$(whoami)-adtf3-sandbox"`: stops the container (needed eg if it ran out of memory), the volume persists
+* `docker start "$(whoami)-adtf3-sandbox"`: restarting the container (needed eg after `stop`, after a docker update that restarted docker, or after a host reboot)
 
 In a new shell in the container (started with `newshell.sh`), you can now also use `df -h ~` to check if the size of the home directory is indeed limited to the size we specified before.
 
