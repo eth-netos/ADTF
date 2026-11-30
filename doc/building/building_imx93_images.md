@@ -1,14 +1,7 @@
 # Building Linux images for the FRDM i.MX93 board
 
-Living planning document: decisions, verified facts, the build procedure,
-and open questions. Nothing has been built yet.
-
-Status as of 2026-11-30: planning; `meta-adtf` has its `layer.conf`,
-fragment, `bitbake-setup` configuration and the `.bbappend` files for
-TF-A and Linux. Steps 3 and 7 of the build procedure have been tested in
-the older adtf2 container (step 7 with a workaround), and TF-A and Linux
-fetch and unpack from their submodules. Builds will run in the new adtf3
-container (D22), which has not been built yet; no build started.
+Living planning document on how to build TF-A/Linux images for the NXP
+FRDM i.MX93 board.
 
 Decisions (D…) and open questions (Q…) keep their numbers. A resolved
 question is removed from "Open questions" and becomes a decision that names
