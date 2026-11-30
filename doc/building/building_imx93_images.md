@@ -532,12 +532,8 @@ Run the commands from the root of this repo, inside the adtf3 container
    bitbake-config-build enable-fragment freescale-layer/eula/accept-fsl-eula
    ```
 
-   The name is not a path: `freescale-layer` is `meta-freescale`'s layer
-   name, and `eula/accept-fsl-eula` means the file
-   `layers/meta-freescale/conf/fragments/eula/accept-fsl-eula.conf`.
-   Adds the fragment to `$BUILDDIR/conf/toolcfg.conf` (found through
-   `BBPATH`, so step 4 must have been run in this shell), which makes
-   every later BitBake run set `ACCEPT_FSL_EULA = "1"`. Without it, the
+   The last argument of this command refers to `~/yocto-builds/imx93-frdm/layers/meta-freescale/conf/fragments/eula/accept-fsl-eula.conf`,
+   which sets `ACCEPT_FSL_EULA = "1"`. Without it, the
    build stops when it unpacks the ELE and DDR firmware. Nothing else
    changes; `bitbake-config-build disable-fragment` with the same name
    undoes it.
