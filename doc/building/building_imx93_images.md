@@ -466,11 +466,13 @@ Run the commands from the root of this repo, inside the adtf3 container
 1. **Check the prerequisites.**
 
    ```
-   which bitbake bitbake-setup && bitbake --version \
-       && bitbake-setup settings list | grep top-dir
+   which bitbake
+   which bitbake-setup
+   bitbake --version
+   bitbake-setup settings list | grep top-dir
    ```
 
-   Expect `~/tools/bitbake/bin/…` for both tools, BitBake 2.18.0, and
+   Expect `~/tools/bitbake/bin/...` for both tools, BitBake 2.18.0, and
    `top-dir-prefix /home/ubuntu` and `top-dir-name yocto-builds`. The
    adtf3 Dockerfile sets these up (D16, D22); `bitbake-setup` in step 3
    depends on them.
