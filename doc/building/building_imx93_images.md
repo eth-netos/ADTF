@@ -241,6 +241,16 @@ FRDM machine configuration selects on `wrynose`
 `lf-6.18.37-2.1.0` release, from https://github.com/nxp-imx/linux-imx
 (`GPL-2.0-only`). The `linux` submodule holds this repository (D9).
 
+D20. **Build output is kept for sources we might modify** and deleted for
+sources we use unmodified. The fragment
+`meta-adtf/conf/fragments/board/imx93-frdm.conf` sets
+`RM_WORK_EXCLUDE += "linux-imx imx-atf"`, the recipes with a `.bbappend`
+in `meta-adtf` (D9, D18); `rm_work` removes the work directories of all
+other recipes. Checked with `bitbake-getvar` on 2026-11-30.
+(`rm_work.bbclass` also never removes the output of kernel recipes on its
+own, line 167, so the `linux-imx` entry only makes the policy explicit.)
+When `meta-adtf` gets a `.bbappend` for another recipe, add it here.
+
 ## Verified facts
 
 Checked by an agent on 2026-11-26. Facts about `meta-freescale` refer to
@@ -481,7 +491,8 @@ sstate in `~/yocto-builds/.sstate-cache`, shared by all setups.
    `rm_work` (`openembedded-core/meta/classes/rm_work.bbclass`) deletes
    each recipe's work directory (unpacked sources and build objects, but
    not its `temp/` logs) once the recipe is built. It saves tens of GB.
-   Recipes listed in `RM_WORK_EXCLUDE` keep theirs.
+   Recipes listed in `RM_WORK_EXCLUDE` keep theirs; the fragment lists
+   `linux-imx` and `imx-atf` (D20).
 
    Per person, in `~/yocto-builds/site.conf`, below the `DL_DIR` and
    `SSTATE_DIR` lines that `bitbake-setup` writes there:
