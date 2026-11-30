@@ -111,22 +111,33 @@ meta-adtf/
   computed from the layer's own location, so nothing committed contains
   an absolute path.
 
-D9. **Linux is built with `externalsrc` from the `linux` submodule:**
+D9. **Linux is built from committed changes in the `linux` submodule,** in
+the same way as TF-A (D18; revised on 2026-11-30, before it used
+`externalsrc`, which builds uncommitted changes too). A `.bbappend` for
+the kernel recipe points its source at the submodule and builds the
+newest commit on a branch name set there; the recipe's own patches are
+applied. BitBake copies the submodule into `DL_DIR`, which is accepted.
+Which kernel recipe it applies to, and so the file name and variable,
+depends on Q15. For `linux-imx`:
 
 ```
-# meta-adtf/recipes-kernel/linux/<kernel recipe>_%.bbappend (Q15)
-inherit externalsrc
-EXTERNALSRC = "${ADTF_REPO_ROOT}/linux"
+# meta-adtf/recipes-kernel/linux/linux-imx_%.bbappend
+LINUX_IMX_SRC = "git://${ADTF_REPO_ROOT}/linux;protocol=file;\
+branch=${SRCBRANCH}"
+SRCBRANCH = "6.18-2.1.x-imx"
+SRCREV = "${AUTOREV}"
 ```
 
 The submodule tracks `https://github.com/Freescale/linux-fslc`, branch
 `6.18-2.1.x-imx`, starting at the commit the `linux-fslc-imx` recipe
 pins (`0eb3d176c`, Linux 6.18.65). The FRDM machine, however, builds
-`linux-imx` by default (see Q15). `externalsrc` builds directly from the
-working tree, including uncommitted changes, and skips BitBake's own
-fetch, unpack and patch steps. That avoids a second multi-GB copy of the
-kernel in `DL_DIR`, which a `git://…;protocol=file` URL would create.
-(Building with it is not yet tested.)
+`linux-imx` by default (see Q15).
+
+Tested on 2026-11-30 with these settings passed through `bitbake -R`
+(not committed, since Q15 is open): `bitbake -c unpack linux-imx` took
+46 s, fetched from the shallow submodule without problems, put a 281 MB
+copy into `DL_DIR` (`git2/<path of the submodule>`), and unpacked
+`0eb3d176c` (2.0 GB in the work directory).
 
 Added by an agent on 2026-11-27, at the human project owner's request:
 
@@ -233,7 +244,6 @@ new branch name and set it there.
 - Tested on 2026-11-27: `bitbake -c unpack imx-atf` (17 s) cloned the
   submodule into `DL_DIR` (`git2/<path of the submodule>`) and unpacked
   `af9eb2c17`.
-- Unlike Linux (D9, `externalsrc`), uncommitted changes are not built.
 
 ## Verified facts
 
@@ -476,8 +486,7 @@ sstate in `~/yocto-builds/.sstate-cache`, shared by all setups.
    `rm_work` (`openembedded-core/meta/classes/rm_work.bbclass`) deletes
    each recipe's work directory (unpacked sources and build objects, but
    not its `temp/` logs) once the recipe is built. It saves tens of GB.
-   Recipes listed in `RM_WORK_EXCLUDE` keep theirs; `externalsrc` adds its
-   recipe there automatically, so the Linux build (D9) is kept.
+   Recipes listed in `RM_WORK_EXCLUDE` keep theirs.
 
    Per person, in `~/yocto-builds/site.conf`, below the `DL_DIR` and
    `SSTATE_DIR` lines that `bitbake-setup` writes there:
