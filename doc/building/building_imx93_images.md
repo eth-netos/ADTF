@@ -544,7 +544,8 @@ Run the commands from the root of this repo, inside the adtf3 container
    fails within a minute if the configuration is broken, or if the image
    needs a recipe that the license policy skips (D2, D8).
 
-8. **Build the image** (in `tmux` or with `nohup`; it takes hours).
+8. **Build the image** (in `tmux` or with `nohup`; the first build takes
+   more than an hour).
 
    ```
    bitbake core-image-minimal 2>&1 | tee build-core-image-minimal.log
@@ -553,9 +554,16 @@ Run the commands from the root of this repo, inside the adtf3 container
    Builds `core-image-minimal` (D14) and puts the results into
    `$BUILDDIR/tmp/deploy/images/imx93-11x11-lpddr4x-frdm/`
    (`openembedded-core`'s default `DEPLOY_DIR_IMAGE`): the SD card image
-   `core-image-minimal-*.wic.zst` with its `.bmap`, and the boot image
-   `imx-boot`/`flash.bin`. Getting them onto the board is out of scope
-   for now (D12).
+   `core-image-minimal-imx93-11x11-lpddr4x-frdm.rootfs.wic.gz` with its
+   `.wic.bmap`, and the boot image `imx-boot` (a link to
+   `imx-boot-imx93-11x11-lpddr4x-frdm-sd.bin-flash_singleboot`). The SD
+   card image already contains the boot image at offset 32 KiB. Getting
+   them onto the board is out of scope for now (D12).
+
+   Building from scratch took about 1h15min with the settings of step 5,
+   on 16 cores (experiments 000001 to 000003: 51, 7 and 18 min, each one
+   reusing what the previous one had built). Rebuilds after small changes
+   take minutes, because unchanged results come from the sstate cache.
 
 9. **Review the licenses of the result.**
 
