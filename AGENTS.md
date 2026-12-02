@@ -41,6 +41,13 @@ Before committing, run `cargo build --all-targets` and use cargo to run those te
 
 **Tuples:** Use destructuring syntax instead of generic numbered accessors if it makes the code shorter or more readable. For instance, in Lean, instead of `(fun foo_and_bar => foo_and_bar.1 + foo_and_bar.2)`, write `(fun (foo, bar) => foo + bar)`.
 
+## Documenting experiments
+
+By an "experiment", we mean any task that involves building and/or running an image.
+Before running an experiment, commit all changes and make sure `git status` is clean, to make sure it can be documented in what state the experiment was run.
+After running an experiment, read its output(s) and summarize them in a file named like `./experiments/nnnnnn-short-description.md`, where `nnnnnn` is an increasing experiment counter. Include the relevant parts of the build log, but keep it short. Follow the style of `./experiments/000001-first-build.md` and `./experiments/000002-license-exceptions-still-do-not-work.md`. Some files in `./experiments` might say that something was ran "manually", because it was done by the human project owner. Do not use "manually" to describe steps you did, because the word "manually" is reserved for humans.
+Make a separate commit for each experiment outcome summary, and do not include the prompt in its commit message.
+
 ## git
 
 Creating a pretty git history is *not* a goal in this project. The goal is to create an *accurate* history that includes everything that was tried, including failed experiments.
