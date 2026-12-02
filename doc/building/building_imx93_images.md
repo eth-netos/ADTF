@@ -559,16 +559,14 @@ Run the commands from the root of this repo, inside the adtf3 container
 
 9. **Review the licenses of the result.**
 
+   Still inside the build dir, study the output of
+
    ```
-   L=$BUILDDIR/tmp/deploy/licenses/imx93_11x11_lpddr4x_frdm
-   grep -h -B3 '^LICENSE: .*Proprietary' \
-       $L/core-image-minimal-imx93-11x11-lpddr4x-frdm.rootfs/*.manifest
+   grep -r ./tmp/deploy/licenses/ -C3 -e 'Proprietary'
    ```
 
-   Lists every package with a proprietary license in the root filesystem
-   (`license.manifest`) and among the files deployed for the image
-   (`image_license.manifest`). Expect only `firmware-ele-imx` and
-   `imx-boot-firmware-files` (D1, D2).
+   It should only mention the recipes `firmware-ele-imx` and
+   `imx-boot-firmware-files`.
 
 ## Open questions
 
