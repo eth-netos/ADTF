@@ -87,6 +87,8 @@ meta-adtf/
   conf/fragments/board/imx93-frdm.conf   # committed build config
   bitbake-setup/imx93-frdm.conf.json     # layer setup (D10)
   recipes-bsp/imx-atf/imx-atf_%.bbappend         # D18
+  recipes-bsp/firmware-imx/firmware-ele-imx_%.bbappend         # D1
+  recipes-bsp/firmware-imx/imx-boot-firmware-files_%.bbappend  # D1
   recipes-kernel/linux/linux-imx_%.bbappend       # D9
 ```
 
