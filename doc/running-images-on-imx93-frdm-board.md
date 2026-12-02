@@ -100,6 +100,80 @@ host.
   `python3-serial` and `pexpect`. The `ubuntu` user is in the groups
   `dialout` (20) and `plugdev` (46).
 
+## Boot phases
+
+How the board boots with SW1 at `0001` (D1) and `uuu` (D2). "Console"
+means the first CH342F port (LPUART1, `ttyLP0`). Facts about our build
+were checked by an agent on 2026-12-02 in `DEPLOY_DIR_IMAGE` and in the
+`imx-atf` submodule; how SPL loads the rest over USB is from the strings
+in our SPL, and still to be seen on the board (Q2).
+
+| # | Phase           | Runs on, where       | Output        | Loaded by       |
+|---|-----------------|----------------------|---------------|-----------------|
+| 1 | Boot ROM        | A55, on-chip ROM     | none          | (in the chip)   |
+| 2 | ELE firmware    | EdgeLock enclave     | none          | boot ROM, USB   |
+| 3 | U-Boot SPL      | A55, EL3, OCRAM      | console       | boot ROM, USB   |
+| 4 | TF-A BL31       | A55, EL3, OCRAM      | console (boot)| SPL, USB        |
+| 5 | U-Boot          | A55, EL2, DDR        | console       | SPL, USB        |
+| 6 | Linux kernel    | A55, EL2/EL1, DDR    | console       | U-Boot, fastboot|
+| 7 | User space      | A55, EL0, RAM disk   | console login | U-Boot, fastboot|
+
+1. **Boot ROM.** Reads `BOOT_MODE` (SW1), sees "serial downloader", and
+   waits on P2 for the USB serial download protocol (SDP). `uuu` sends
+   the file `imx-boot`. The ROM prints nothing; `uuu` and the USB device
+   list are the only signs of this phase.
+2. **ELE firmware.** The first container in `imx-boot` holds
+   `mx93a1-ahab-container.img`, NXP's unmodified firmware (build doc D1)
+   for the EdgeLock Secure Enclave, which the ROM hands to the enclave.
+   The enclave then checks the next container. No output.
+3. **U-Boot SPL.** Runs from on-chip RAM (OCRAM), sets up clocks and the
+   PMIC, trains the DDR with the `lpddr4_*` firmware, and prints
+   `U-Boot SPL 2026.04-…`. Then it asks the boot ROM (its "ROM API") for
+   the next container of the same `imx-boot` file, which `uuu` keeps
+   sending over USB. That container holds TF-A and U-Boot.
+4. **TF-A BL31** (`bl31-imx93.bin`, built from our `imx-atf` submodule,
+   build doc D18). Runs at EL3 from OCRAM (`BL31_BASE` = `0x204E0000`),
+   prints its banner, sets up the secure world (TrustZone address space
+   controller, power control), and drops to U-Boot at EL2 at
+   `0x80200000`. **BL31 stays in memory** after that: Linux calls it
+   (PSCI, through `SMC`) to start the second core, reboot, power off and
+   suspend, and through NXP's SiP calls.
+5. **U-Boot.** Started over USB, so it runs `bootcmd_mfg`, which starts
+   fastboot on P2. `uuu` sends the kernel, device tree and RAM disk,
+   and tells U-Boot to run `booti`.
+6. **Linux kernel.** Starts at EL2, prints its log on `ttyLP0`, and uses
+   TF-A's PSCI to bring up the second Cortex-A55 core.
+7. **User space.** `init` from the RAM disk, then a login prompt on
+   `ttyLP0` (Q3).
+
+Without `uuu`, the board stops in phase 1 and waits; that is what makes
+D1 safe. A hang in phases 2 to 7 needs a reset or power cycle (Q1),
+after which the board is back in phase 1.
+
+### TF-A's debug output
+
+From `plat/imx/imx93/` in the `imx-atf` submodule and our build log:
+
+- BL31 registers LPUART1 (`IMX_LPUART_BASE` = `0x44380000`, 115200
+  baud, `imx93_bl31_setup.c` line 73), the same UART as the SPL, U-Boot
+  and Linux console. So TF-A's output shows up on the same serial port,
+  between SPL's and U-Boot's.
+- Our build is a release build (`DEBUG=0`), so only messages at
+  `NOTICE` and above are printed: `ERROR`, `WARNING` and `NOTICE`, such
+  as `NOTICE:  BL31: v2.14.1(release):…` and `NOTICE:  BL31: Built : …`
+  (found in `bl31-imx93.bin`). `INFO` and `VERBOSE` messages are
+  compiled out. The recipe has a `debug` `PACKAGECONFIG` that builds
+  with `DEBUG=1`, which prints `INFO` too and adds assertions.
+- The console is registered for the boot phase only
+  (`console_set_scope(&console, CONSOLE_FLAG_BOOT)`, line 77). Once BL31
+  has handed over to U-Boot, TF-A prints nothing more: not its messages
+  during PSCI calls from Linux, and not even its crash report (register
+  dump) if it takes an unexpected exception, because setting the scope
+  also clears the "crash" flag.
+- TF-A can only print after it has registered the console, in
+  `bl31_early_platform_setup2`. If it hangs or crashes before that, the
+  console just stops after SPL's last line.
+
 ## Decisions
 
 D1. **SW1 stays at `0001` (serial downloader)** *(proposed; the human
@@ -194,14 +268,31 @@ D5. **Host udev rules give the `plugdev` group access** *(proposed)*.
 D6. **Commands in the booted Linux run over the serial console**
     *(proposed)*, driven by a script in this repo (`pexpect` on top of
     `pyserial`, both installed): it logs in and runs a command, and it
-    recognises the boot ROM, U-Boot and Linux prompts so that agents can
-    tell what state the board is in. SSH over Ethernet or over USB
-    gadget networking can come later; `core-image-minimal` has no SSH
-    server (build doc D14).
+    recognises the output of SPL, TF-A, U-Boot and Linux (boot phases) so
+    that agents can tell what state the board is in. SSH over Ethernet or
+    over USB gadget networking can come later; `core-image-minimal` has no
+    SSH server (build doc D14).
 
 D7. **One agent at a time uses the board** *(proposed)*. The board
     scripts take an exclusive `flock` on a lock file in the shared home
     volume, and say who holds it when it is busy.
+
+D8. **The console is logged from before power-on, for every boot**
+    *(proposed)*. Because we will change TF-A and may break it, its output
+    (phase 4) must never be missed. A logger process opens the console
+    port before the board is powered on and writes everything it reads,
+    with timestamps, to one log file per boot attempt, which agents read
+    afterwards; the D6 script reads from the same stream rather than
+    opening the port a second time. Whether this works depends on the
+    CH342F staying present while the board is off (Q5).
+
+D9. **TF-A also prints after boot and on crashes** *(proposed)*. Once we
+    change TF-A, our submodule branch registers the console with
+    `CONSOLE_FLAG_BOOT | CONSOLE_FLAG_RUNTIME | CONSOLE_FLAG_CRASH` instead
+    of only `CONSOLE_FLAG_BOOT`, so that messages and crash reports during
+    PSCI calls from Linux show up too, interleaved with Linux's output. For
+    debugging, we build with `DEBUG=1` (the `debug` `PACKAGECONFIG`, set in
+    `meta-adtf/recipes-bsp/imx-atf/imx-atf_%.bbappend`).
 
 ## One-time setup (planned, not done yet)
 
@@ -221,10 +312,13 @@ D7. **One agent at a time uses the board** *(proposed)*. The board
 
 ## Per-image workflow (planned)
 
-1. Power the board off and on (Q1). It enters the serial downloader (D1).
+0. After a TF-A change: `bitbake imx-boot` (rebuilds `bl31` and packs it
+   into `imx-boot`); after other changes, `bitbake core-image-minimal`.
+1. Start the console logger (D8), then power the board off and on (Q1).
+   It enters the serial downloader (D1).
 2. `uuu` with the script of D2, using files from `DEPLOY_DIR_IMAGE`.
-3. Watch the console (D6) until the login prompt, then log in and run
-   commands.
+3. Watch the console log through all phases: SPL, TF-A, U-Boot, Linux,
+   until the login prompt (D6); then log in and run commands.
 
 These steps go into a script so that agents can run them.
 
@@ -266,4 +360,15 @@ Q5. Is the CH342F handled by `cdc_acm` (`ttyACM*`, major 166) or by
     WCH's `ch341`-style driver (`ttyUSB*`, major 188) on the desktop's
     kernel, and is it powered over P16, so that its two serial ports stay
     present while the board is off? Checked during setup with `lsusb`
-    and `ls -l /dev/ttyACM* /dev/ttyUSB*` on the host.
+    and `ls -l /dev/ttyACM* /dev/ttyUSB*` on the host. This matters for
+    D8: if the ports disappear with the board's power, the logger has to
+    reopen them at every power-on, and the first lines (SPL, maybe TF-A)
+    could be lost.
+
+Q6. How do we debug a TF-A that hangs or crashes before it prints
+    anything (phase 4, before `bl31_early_platform_setup2`)? Options:
+    the SWD header P14 with a debug probe (e.g. NXP MCU-Link or SEGGER
+    J-Link, both USB devices that the container could reach through D4
+    and D5, with OpenOCD or the vendor's tools), or writing characters
+    directly to the LPUART1 registers from early assembly code. Not
+    needed until we hit such a case.
