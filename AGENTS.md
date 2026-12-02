@@ -17,6 +17,10 @@ Other phrases that are safe to use: "code produced by a code generator", "code p
 When you start a new file, make its lines at most 80 characters wide.
 When editing existing files, adapt to the line width used there.
 
+## Markdown
+
+Do not try to use custom enumerations such as D1., D2., ... etc because that confuses the markdown renderers. It's fine to use D1., D2., ... etc lists but do not indent all the text of each item.
+
 ## Respect decisions from human commits
 
 Before coding, read the output of
