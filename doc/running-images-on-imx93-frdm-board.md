@@ -6,8 +6,10 @@ i.MX93 board, boot them, reset or power-cycle the board, and use its
 console, all from inside the container.
 
 Decisions (D…) and open questions (Q…) keep their numbers, as in the
-build document. Decisions marked *(proposed)* were written by an agent
-and still need the human project owner's confirmation.
+build document. A resolved question is removed from "Open questions" and
+becomes a decision that names it. Decisions marked *(proposed)* were
+written by an agent and still need the human project owner's
+confirmation.
 
 ## Goals
 
@@ -80,14 +82,13 @@ host.
 
 - `DEPLOY_DIR_IMAGE` has everything a RAM boot needs: `imx-boot` (the
   boot container with SPL, TF-A, U-Boot and the ELE and DDR firmware),
-  the kernel `Image`, and `imx93-11x11-frdm.dtb`. It has no root file
-  system as a RAM disk yet (`IMAGE_FSTYPES = "wic.bmap wic.gz"`).
+  the kernel `Image`, and `imx93-11x11-frdm.dtb`. Since experiment
+  000005, also the root file system as a RAM disk (D2).
 - The built U-Boot (`u-boot.bin`) has fastboot and NXP's manufacturing
   mode: when it is started over USB, it runs `bootcmd_mfg`, which starts
   fastboot over USB unless a RAM disk is already loaded. That is what
   `uuu` talks to after loading the boot container.
-- `IMAGE_FEATURES` is empty, so the image may have no way to log in as
-  root on the console (Q3).
+- Root logs in on the console without a password (D10).
 
 ### The container today
 
@@ -144,7 +145,7 @@ in our SPL, and still to be seen on the board (Q2).
 6. **Linux kernel.** Starts at EL2, prints its log on `ttyLP0`, and uses
    TF-A's PSCI to bring up the second Cortex-A55 core.
 7. **User space.** `init` from the RAM disk, then a login prompt on
-   `ttyLP0` (Q3).
+   `ttyLP0`, as root without a password (D10).
 
 Without `uuu`, the board stops in phase 1 and waits; that is what makes
 D1 safe. A hang in phases 2 to 7 needs a reset or power cycle (Q1),
@@ -176,18 +177,31 @@ From `plat/imx/imx93/` in the `imx-atf` submodule and our build log:
 
 ## Decisions
 
-D1. **SW1 stays at `0001` (serial downloader)** *(proposed; the human
-project owner's suggestion)*. Every power-on or reset then lands in
-the boot ROM's USB downloader, so a bad image can never stop the
-board from accepting the next one, as long as the board can be reset
-(G2). The eMMC is not needed for booting at all.
+D1. **SW1 stays at `0001` (serial downloader).** Every power-on or reset
+then lands in the boot ROM's USB downloader, so a bad image can never
+stop the board from accepting the next one, as long as the board can be
+reset (G2). The eMMC is not needed for booting at all.
 
-D2. **Images are booted from RAM, loaded with `uuu` over USB (P2)**
-*(proposed)*. `uuu` sends `imx-boot` to the boot ROM (SDP), U-Boot
-then starts fastboot, and `uuu` sends the kernel, device tree and
-root file system (as a RAM disk) into RAM and boots them. Nothing is
-written to the eMMC, so a new image takes seconds and does not wear
-out flash. Sketch of the `uuu` script, to be tested (Q2):
+D2. **Images are booted from RAM, loaded with `uuu` over USB (P2).**
+`uuu` sends `imx-boot` to the boot ROM (SDP), U-Boot then starts
+fastboot, and `uuu` sends the kernel, device tree and root file system
+(as a RAM disk) into RAM and boots them. Nothing is written to the eMMC,
+so a new image takes seconds and does not wear out flash.
+
+The RAM disk is built by the `meta-adtf` fragment
+(`IMAGE_FSTYPES:append = " cpio.gz.u-boot"`, commit `652437a`; built in
+experiment 000005), in `DEPLOY_DIR_IMAGE`:
+
+```
+core-image-minimal-imx93-11x11-lpddr4x-frdm.rootfs.cpio.gz.u-boot
+```
+
+It is 5.8 MB, a U-Boot "AArch64 Linux RAMDisk Image" with `/init` ->
+`/sbin/init`.
+
+The `uuu` script, run from `DEPLOY_DIR_IMAGE`, still to be tested (Q2).
+`rootfs.cpio.gz.u-boot` stands for the RAM disk file above (the board
+script will pass its full name):
 
 ```
 uuu_version 1.5.0
@@ -202,27 +216,25 @@ FB: ucmd setenv bootargs console=ttyLP0,115200 rdinit=/sbin/init
 FB: acmd booti ${loadaddr} ${initrd_addr} ${fdt_addr}
 ```
 
-This needs `cpio.gz.u-boot` in `IMAGE_FSTYPES` (a change to the
-`meta-adtf` fragment). `rootfs.cpio.gz.u-boot` stands for
-`core-image-minimal-imx93-11x11-lpddr4x-frdm.rootfs.cpio.gz.u-boot`.
-
 Alternative for later, if a persistent root file system is needed:
 `uuu` writes the `.wic` image to the eMMC (`uuu -b emmc_all`), and
 every boot still goes through the serial downloader with a script that
 tells U-Boot to boot from the eMMC.
 
-D3. **Cables** *(proposed)*: P1 to a USB PD power supply (12 V–20 V), P2
-to the desktop (`uuu`), P16 to the desktop (console). Ethernet is not
-needed for G1–G3.
+D3. **Cables:** P1 to a USB PD power supply (12 V–20 V), P2 to the
+desktop (`uuu`), P16 to the desktop (console). Ethernet is not needed
+for G1–G3. For the first tests, P1 gets 5 V from a USB port of the
+desktop or of a hub instead, which is below the specified 12 V–20 V but
+reportedly worked before (Q1).
 
 D4. **The container gets USB and serial access through device cgroup
 rules and bind mounts, not `--device`** *(proposed)*. `--device` only
 passes device nodes that exist when the container starts, but the
-board's USB device disappears and comes back with a different
-product ID at every step (boot ROM, then U-Boot fastboot, then
-nothing while Linux runs), and is gone while the board is off. So
-the container is recreated once with these extra `docker run`
-options:
+board's USB device disappears and comes back with a different product ID
+at every step (boot ROM, then U-Boot fastboot, then nothing while Linux
+runs), and is gone while the board is off. So the container is recreated
+once with these extra `docker run` options (the full command is in
+step 3 of "One-time setup"):
 
 ```
 --device-cgroup-rule='c 189:* rmw' \
@@ -245,113 +257,174 @@ options:
 - To be checked when setting this up: that a char device on a
   read-only bind mount can still be opened for writing (it should:
   read-only mounts block writes to files, not to devices).
-- The volume keeps `/home/ubuntu`, so recreating the container
-  (`docker rm`, then `docker run` with the old and the new options)
-  loses nothing but running processes.
+- The volume keeps `/home/ubuntu`, so recreating the container loses
+  nothing but running processes.
 
 D5. **Host udev rules give the `plugdev` group access** *(proposed)*.
-One file, e.g. `/etc/udev/rules.d/70-adtf-frdm-imx93.rules`, written
-once with `sudo`:
+This works only if the host's `plugdev` group has the same number as the
+container's (46). Check on the host:
 
-- the i.MX93 boot ROM's serial downloader and U-Boot's fastboot
-  device (NXP vendor ID `1fc9`; the exact product IDs are read with
-  `lsusb` during setup),
-- the CH342F (WCH vendor ID `1a86`), plus symlinks
-  `/dev/adtf/frdm-a55` and `/dev/adtf/frdm-m33` for its two ports,
-- the power switch of Q1, if it is a USB device.
+```
+getent group plugdev
+```
 
-Each rule sets `GROUP="plugdev", MODE="0660"`. This works only if the
-host's `plugdev` group has the same number (46) as the container's;
-otherwise the rules use the host group whose number matches a group
-of the container's `ubuntu` user.
+If it prints another number, use, in the rules below, the host group
+whose number matches a group of the container's `ubuntu` user (`id` in
+the container).
 
-D6. **Commands in the booted Linux run over the serial console**
-*(proposed)*, driven by a script in this repo (`pexpect` on top of
-`pyserial`, both installed): it logs in and runs a command, and it
-recognises the output of SPL, TF-A, U-Boot and Linux (boot phases) so
-that agents can tell what state the board is in. SSH over Ethernet or
-over USB gadget networking can come later; `core-image-minimal` has no
-SSH server (build doc D14).
+The rules, written once on the host with `sudo`:
 
-D7. **One agent at a time uses the board** *(proposed)*. The board
-scripts take an exclusive `flock` on a lock file in the shared home
-volume, and say who holds it when it is busy.
+```
+sudo tee /etc/udev/rules.d/70-adtf-frdm-imx93.rules > /dev/null <<'END'
+# FRDM i.MX93 board, for the ADTF container (see
+# doc/running-images-on-imx93-frdm-board.md in the ADTF repository).
 
-D8. **The console is logged from before power-on, for every boot**
-*(proposed)*. Because we will change TF-A and may break it, its output
-(phase 4) must never be missed. A logger process opens the console
-port before the board is powered on and writes everything it reads,
-with timestamps, to one log file per boot attempt, which agents read
-afterwards; the D6 script reads from the same stream rather than
-opening the port a second time. Whether this works depends on the
-CH342F staying present while the board is off (Q5).
+# i.MX93 boot ROM serial downloader, U-Boot fastboot (NXP and generic
+# U-Boot gadget IDs), as listed by `uuu -udev`.
+SUBSYSTEM=="usb", ATTR{idVendor}=="1fc9", ATTR{idProduct}=="014e", \
+  GROUP="plugdev", MODE="0660"
+SUBSYSTEM=="usb", ATTR{idVendor}=="1fc9", ATTR{idProduct}=="0152", \
+  GROUP="plugdev", MODE="0660"
+SUBSYSTEM=="usb", ATTR{idVendor}=="0525", ATTR{idProduct}=="a4a5", \
+  GROUP="plugdev", MODE="0660"
 
-D9. **TF-A also prints after boot and on crashes** *(proposed)*. Once we
-change TF-A, our submodule branch registers the console with
-`CONSOLE_FLAG_BOOT | CONSOLE_FLAG_RUNTIME | CONSOLE_FLAG_CRASH` instead
-of only `CONSOLE_FLAG_BOOT`, so that messages and crash reports during
-PSCI calls from Linux show up too, interleaved with Linux's output. For
+# CH342F dual UART on P16: first port Cortex-A55, second Cortex-M33.
+SUBSYSTEM=="tty", ATTRS{idVendor}=="1a86", ATTRS{idProduct}=="55d2", \
+  ATTRS{bInterfaceNumber}=="00", GROUP="plugdev", MODE="0660", \
+  SYMLINK+="adtf/frdm-a55"
+SUBSYSTEM=="tty", ATTRS{idVendor}=="1a86", ATTRS{idProduct}=="55d2", \
+  ATTRS{bInterfaceNumber}=="02", GROUP="plugdev", MODE="0660", \
+  SYMLINK+="adtf/frdm-m33"
+END
+sudo udevadm control --reload-rules
+sudo udevadm trigger
+```
+
+To be checked during setup, with the board connected:
+
+- `lsusb` on the host: the CH342F's product ID (`55d2` is assumed
+  here), and the board's IDs in the serial downloader and in fastboot.
+- `udevadm info -a -n /dev/ttyACM0` on the host: the `bInterfaceNumber`
+  of each serial port (`00` and `02` are what a CDC-ACM dual UART
+  normally has).
+- `ls -l /dev/adtf/` on the host: both symlinks exist, and
+  `ls -l /dev/ttyACM*` shows group `plugdev`.
+
+D6. **Commands in the booted Linux run over the serial console**, driven
+by a script in this repo (`pexpect` on top of `pyserial`, both
+installed): it logs in and runs a command, and it recognises the output
+of SPL, TF-A, U-Boot and Linux (boot phases) so that agents can tell
+what state the board is in. SSH over Ethernet or over USB gadget
+networking can come later; `core-image-minimal` has no SSH server (build
+doc D14).
+
+D7. **Agents use the board only when explicitly told to.** The human
+project owner makes sure to tell only one agent at a time, so the board
+scripts need no locking.
+
+D8. **The console is logged from before power-on, for every boot.**
+Because we will change TF-A and may break it, its output (phase 4) must
+never be missed. A logger process opens the console port before the
+board is powered on and writes everything it reads, with timestamps, to
+one log file per boot attempt, which agents read afterwards; the D6
+script reads from the same stream rather than opening the port a second
+time. Whether this works depends on the CH342F staying present while the
+board is off (Q5).
+
+D9. **TF-A also prints after boot and on crashes.** Once we change TF-A,
+our submodule branch registers the console with `CONSOLE_FLAG_BOOT |
+CONSOLE_FLAG_RUNTIME | CONSOLE_FLAG_CRASH` instead of only
+`CONSOLE_FLAG_BOOT`, so that messages and crash reports during PSCI
+calls from Linux show up too, interleaved with Linux's output. For
 debugging, we build with `DEBUG=1` (the `debug` `PACKAGECONFIG`, set in
 `meta-adtf/recipes-bsp/imx-atf/imx-atf_%.bbappend`).
 
-## One-time setup (planned, not done yet)
+D10. **Root logs in on the console without a password** (resolves Q3).
+The `meta-adtf` fragment adds the image features `empty-root-password`
+and `allow-root-login` (commit `652437a`). Checked in experiment 000005:
+the RAM disk's `/etc/passwd` has `root::0:0:…` and there is a getty on
+`ttyLP0` at 115200. Without PAM in our distro, `empty-root-password` is
+what allows the console login; `allow-root-login` only matters for an
+SSH server, which the image does not have.
 
-1. Physical: set SW1 to `0001`, connect P1, P2 and P16 (D3). Set up the
-   power switch (Q1).
-2. Host, with `sudo`: write the udev rules (D5), then
-   `sudo udevadm control --reload` and replug the board.
+## One-time setup
+
+1. Physical: set SW1 to `0001`, connect P1, P2 and P16 (D3).
+2. Host, with `sudo`: check the `plugdev` group number and write the
+   udev rules (D5), then replug the board's USB cables, and do the
+   checks listed in D5.
 3. Host, without `sudo` if the user is in the `docker` group: recreate
-   the container with the options of D4, and document them in
-   `setup/adtf3-sandbox/README.md`. Add the power switch's tool to the
-   adtf3 Dockerfile if it needs one (e.g. `sispmctl`).
-4. Build: add `cpio.gz.u-boot` to `IMAGE_FSTYPES` and a way to log in
-   (Q3) in the `meta-adtf` fragment, and rebuild.
+   the container with the options of D4. **This stops everything running
+   in the container, including agent sessions**, so do it when none is
+   running. The volume, and with it `/home/ubuntu`, is kept:
+
+   ```
+   docker stop "$(whoami)-adtf3-sandbox"
+   docker rm "$(whoami)-adtf3-sandbox"
+   docker run -dit --init --name "$(whoami)-adtf3-sandbox" \
+     --cap-drop ALL --security-opt no-new-privileges \
+     --pids-limit 4096 --memory 24g \
+     --read-only \
+     -p 127.0.0.1::8100 \
+     --mount type=volume,source="$(whoami)-adtf3-volume",target=/home/ubuntu,volume-subpath=home-ubuntu \
+     --mount type=volume,source="$(whoami)-adtf3-volume",target=/tmp,volume-subpath=tmp \
+     --mount type=volume,source="$(whoami)-adtf3-volume",target=/var/tmp,volume-subpath=var-tmp \
+     --device-cgroup-rule='c 189:* rmw' \
+     --device-cgroup-rule='c 166:* rmw' \
+     -v /dev/bus/usb:/dev/bus/usb \
+     -v /dev:/host-dev:ro \
+     "$(whoami)-adtf3-image"
+   ```
+
+   The first lines are the `docker run` command of
+   `setup/adtf3-sandbox/README.md`; once this works, the README gets the
+   new options too.
+4. Build: done. The `meta-adtf` fragment builds the RAM disk (D2) and
+   allows the root login (D10); experiment 000005.
 5. Container: check that `uuu -lsusb` sees the board after a power-on,
-   that `picocom -b 115200 /host-dev/adtf/frdm-a55` shows the console,
-   and that the power switch works. Then test the script of D2.
+   and that `picocom -b 115200 /host-dev/adtf/frdm-a55` shows the
+   console. Then test the script of D2.
 
 ## Per-image workflow (planned)
 
 0. After a TF-A change: `bitbake imx-boot` (rebuilds `bl31` and packs it
    into `imx-boot`); after other changes, `bitbake core-image-minimal`.
-1. Start the console logger (D8), then power the board off and on (Q1).
-   It enters the serial downloader (D1).
+1. Start the console logger (D8). The human project owner powers the
+   board off and on (Q1). It enters the serial downloader (D1).
 2. `uuu` with the script of D2, using files from `DEPLOY_DIR_IMAGE`.
 3. Watch the console log through all phases: SPL, TF-A, U-Boot, Linux,
-   until the login prompt (D6); then log in and run commands.
+   until the login prompt; then log in as root and run commands (D6).
 
-These steps go into a script so that agents can run them.
+These steps go into a script so that agents can run them, except
+step 1's power cycle for now (Q1).
 
 ## Open questions
 
-Q1. **How to power-cycle the board.** P1 is the only power input and
-needs 12 V–20 V USB PD, so per-port power switching on a USB hub
-(`uhubctl`) cannot do it. Options:
+Q1. **How to power-cycle the board from the container** (postponed).
+For now, the human project owner power-cycles the board by unplugging
+the P1 cable, or with `uhubctl` on the host when P1 is powered from a
+USB hub port with per-port power switching (D3). P1 is specified for
+12 V–20 V USB PD, which a USB hub cannot provide. Options for later:
 
 - a. *USB-controlled power outlet* for the PD power supply, e.g. a
   Gembird EnerGenie EG-PMS2, controlled with `sispmctl` over libusb
   (works through the D4/D5 setup). A real power cycle, no wiring on the
-  board, certified mains hardware. Recommended.
+  board, certified mains hardware.
 - b. *USB relay module* whose contacts are wired across P19
   (`SYS_nRST`), and optionally across K1, for a reset without cutting
   power. Needs the board schematic first (Q4) and some wiring; does not
   help if the PMIC itself is stuck.
 - c. *Network smart plug* (Wi-Fi, HTTP API) for the PD power supply.
   Needs the container to reach it on the local network.
-
-Which hardware is acceptable is the human project owner's decision.
+- d. If 5 V on P1 turns out to work reliably: `uhubctl` from inside the
+  container. It talks to the hub over libusb, so it would need a D5
+  rule for the hub's USB IDs and `uhubctl` in the adtf3 Dockerfile.
 
 Q2. Does the `uuu` script of D2 work as written: which product IDs the
 boot ROM and U-Boot show, whether the `sd` boot container
 (`imx-boot-…-sd.bin-flash_singleboot`) is accepted over SDP, and
-whether U-Boot's `${loadaddr}`, `${fdt_addr}` and `${initrd_addr}`
-are far enough apart for our kernel and RAM disk?
-
-Q3. How do we log in on the console? With an empty `IMAGE_FEATURES`,
-root probably has no password and is locked. Options: the image
-features `empty-root-password` and `allow-root-login` (fine for a
-board on a desk without network), or a fixed password set in the
-fragment.
+whether U-Boot's `${loadaddr}`, `${fdt_addr}` and `${initrd_addr}` are
+far enough apart for our kernel and RAM disk?
 
 Q4. What is `SYS_nRST` (P19) wired to (PMIC reset input or the SoC's
 `POR_B`), and which pin is ground? Only relevant for Q1 b.
@@ -359,16 +432,16 @@ Q4. What is `SYS_nRST` (P19) wired to (PMIC reset input or the SoC's
 Q5. Is the CH342F handled by `cdc_acm` (`ttyACM*`, major 166) or by
 WCH's `ch341`-style driver (`ttyUSB*`, major 188) on the desktop's
 kernel, and is it powered over P16, so that its two serial ports stay
-present while the board is off? Checked during setup with `lsusb`
-and `ls -l /dev/ttyACM* /dev/ttyUSB*` on the host. This matters for
-D8: if the ports disappear with the board's power, the logger has to
-reopen them at every power-on, and the first lines (SPL, maybe TF-A)
-could be lost.
+present while the board is off? Checked during setup with `lsusb` and
+`ls -l /dev/ttyACM* /dev/ttyUSB*` on the host. This matters for D8: if
+the ports disappear with the board's power, the logger has to reopen
+them at every power-on, and the first lines (SPL, maybe TF-A) could be
+lost.
 
 Q6. How do we debug a TF-A that hangs or crashes before it prints
-anything (phase 4, before `bl31_early_platform_setup2`)? Options:
-the SWD header P14 with a debug probe (e.g. NXP MCU-Link or SEGGER
-J-Link, both USB devices that the container could reach through D4
-and D5, with OpenOCD or the vendor's tools), or writing characters
-directly to the LPUART1 registers from early assembly code. Not
-needed until we hit such a case.
+anything (phase 4, before `bl31_early_platform_setup2`)? Options: the
+SWD header P14 with a debug probe (e.g. NXP MCU-Link or SEGGER J-Link,
+both USB devices that the container could reach through D4 and D5, with
+OpenOCD or the vendor's tools), or writing characters directly to the
+LPUART1 registers from early assembly code. Not needed until we hit
+such a case.
