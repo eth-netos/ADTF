@@ -245,7 +245,12 @@ step 3 of "One-time setup"):
 
 - Major 189 is raw USB devices (what libusb, and so `uuu`, opens);
   major 166 is `ttyACM*` (the CH342F with Linux's `cdc_acm` driver;
-  `ttyUSB*` would be 188, see Q5).
+  `ttyUSB*` would be 188, see Q5). These numbers are fixed in the Linux
+  kernel's list of devices (`Documentation/admin-guide/devices.txt`,
+  quoted from an agent's memory). On 2026-12-04, the host kernel's
+  `/proc/devices` (readable in the container) listed `189 usb_device`;
+  166 and 188 were not listed, because no `ttyACM` or `ttyUSB` driver
+  was loaded.
 - `/dev/bus/usb` must be at its usual path for libusb. Device nodes
   that appear on the host later also appear in the bind mount.
 - `/host-dev` makes the host's udev symlinks (D5) usable: a symlink
@@ -261,31 +266,19 @@ step 3 of "One-time setup"):
   nothing but running processes.
 
 D5. **Host udev rules give the `plugdev` group access** *(proposed)*.
-This works only if the host's `plugdev` group has the same number as the
-container's (46). Check on the host:
+The file `/etc/udev/rules.d/70-adtf-frdm-imx93.rules` on the host
+(written once with `sudo`, then `sudo udevadm control --reload-rules`
+and `sudo udevadm trigger`):
 
 ```
-getent group plugdev
-```
-
-If it prints another number, use, in the rules below, the host group
-whose number matches a group of the container's `ubuntu` user (`id` in
-the container).
-
-The rules, written once on the host with `sudo`:
-
-```
-sudo tee /etc/udev/rules.d/70-adtf-frdm-imx93.rules > /dev/null <<'END'
 # FRDM i.MX93 board, for the ADTF container (see
 # doc/running-images-on-imx93-frdm-board.md in the ADTF repository).
 
-# i.MX93 boot ROM serial downloader, U-Boot fastboot (NXP and generic
-# U-Boot gadget IDs), as listed by `uuu -udev`.
+# i.MX93 boot ROM in serial download mode.
 SUBSYSTEM=="usb", ATTR{idVendor}=="1fc9", ATTR{idProduct}=="014e", \
   GROUP="plugdev", MODE="0660"
+# Our U-Boot in fastboot mode.
 SUBSYSTEM=="usb", ATTR{idVendor}=="1fc9", ATTR{idProduct}=="0152", \
-  GROUP="plugdev", MODE="0660"
-SUBSYSTEM=="usb", ATTR{idVendor}=="0525", ATTR{idProduct}=="a4a5", \
   GROUP="plugdev", MODE="0660"
 
 # CH342F dual UART on P16: first port Cortex-A55, second Cortex-M33.
@@ -295,20 +288,39 @@ SUBSYSTEM=="tty", ATTRS{idVendor}=="1a86", ATTRS{idProduct}=="55d2", \
 SUBSYSTEM=="tty", ATTRS{idVendor}=="1a86", ATTRS{idProduct}=="55d2", \
   ATTRS{bInterfaceNumber}=="02", GROUP="plugdev", MODE="0660", \
   SYMLINK+="adtf/frdm-m33"
-END
-sudo udevadm control --reload-rules
-sudo udevadm trigger
 ```
 
-To be checked during setup, with the board connected:
+Where the numbers come from (checked by an agent on 2026-12-04):
 
-- `lsusb` on the host: the CH342F's product ID (`55d2` is assumed
-  here), and the board's IDs in the serial downloader and in fastboot.
-- `udevadm info -a -n /dev/ttyACM0` on the host: the `bInterfaceNumber`
-  of each serial port (`00` and `02` are what a CDC-ACM dual UART
-  normally has).
-- `ls -l /dev/adtf/` on the host: both symlinks exist, and
-  `ls -l /dev/ttyACM*` shows group `plugdev`.
+- `1fc9:014e`, the i.MX93 boot ROM: `uuu`'s built-in table,
+  `ConfigItem{"SDPS:", "MX93", "MX815", NXP_VID, 0x014E}` in
+  `libuuu/config.cpp` of https://github.com/nxp-imx/mfgtools, with
+  `NXP_VID = 0x1FC9`.
+- `1fc9:0152`, our U-Boot's fastboot: `CONFIG_USB_GADGET_VENDOR_NUM=0x1fc9`
+  and `CONFIG_USB_GADGET_PRODUCT_NUM=0x0152` in
+  `configs/imx93_11x11_frdm_defconfig` of `uboot-imx` at the commit our
+  build uses (`bb41975ae`, in BitBake's download directory;
+  `UBOOT_CONFIG_BASENAME = "imx93_11x11_frdm"` from `bitbake-getvar`).
+  `uuu` also knows this ID (`ConfigItem{"FB:", …, NXP_VID, 0x0152}`).
+- `1a86`, WCH's vendor ID: WCH's Linux driver documentation. **`55d2`,
+  the CH342F's product ID, is not verified**: it comes from an agent's
+  memory of WCH's ID list, and no source found on 2026-12-04 confirms
+  it.
+- `bInterfaceNumber` `00` and `02`: **not verified either**. A USB CDC-ACM
+  serial port has a control interface and a data interface, so a dual
+  port chip normally has its control interfaces at 0 and 2, and Linux
+  attaches each `ttyACM` device to the control interface. WCH says the
+  CH342 works with Linux's standard `cdc_acm` driver.
+- `plugdev`: group 46 in the container (`id`). The rules only give the
+  container access if the host's `plugdev` has the same number
+  (`getent group plugdev` on the host). Otherwise use the host group
+  whose number matches a group of the container's `ubuntu` user.
+
+To check during setup, with the board connected, on the host: `lsusb`
+(the CH342F's ID, and `1fc9:014e` while the board waits in the serial
+downloader), `udevadm info -a -n /dev/ttyACM0` (the
+`bInterfaceNumber` of each port), and `ls -l /dev/adtf/ /dev/ttyACM*`
+(the symlinks exist and the ports belong to `plugdev`).
 
 D6. **Commands in the booted Linux run over the serial console**, driven
 by a script in this repo (`pexpect` on top of `pyserial`, both
@@ -350,9 +362,9 @@ SSH server, which the image does not have.
 ## One-time setup
 
 1. Physical: set SW1 to `0001`, connect P1, P2 and P16 (D3).
-2. Host, with `sudo`: check the `plugdev` group number and write the
-   udev rules (D5), then replug the board's USB cables, and do the
-   checks listed in D5.
+2. Host, with `sudo`: check the `plugdev` group number, write the udev
+   rules file of D5, reload the rules, replug the board's USB cables,
+   and do the checks listed in D5.
 3. Host, without `sudo` if the user is in the `docker` group: recreate
    the container with the options of D4. **This stops everything running
    in the container, including agent sessions**, so do it when none is
@@ -424,7 +436,10 @@ Q2. Does the `uuu` script of D2 work as written: which product IDs the
 boot ROM and U-Boot show, whether the `sd` boot container
 (`imx-boot-…-sd.bin-flash_singleboot`) is accepted over SDP, and
 whether U-Boot's `${loadaddr}`, `${fdt_addr}` and `${initrd_addr}` are
-far enough apart for our kernel and RAM disk?
+far enough apart for our kernel and RAM disk? (Our U-Boot's own fastboot
+buffer is `CONFIG_FASTBOOT_BUF_ADDR=0x82800000`,
+`CONFIG_FASTBOOT_BUF_SIZE=0x20000000` in
+`imx93_11x11_frdm_defconfig`.)
 
 Q4. What is `SYS_nRST` (P19) wired to (PMIC reset input or the SoC's
 `POR_B`), and which pin is ground? Only relevant for Q1 b.
