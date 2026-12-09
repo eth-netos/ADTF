@@ -83,6 +83,8 @@ If a task only made changes in a submodule and the only change in the parent mod
 
 ### Invoking Lean
 
-Lean sometimes consumes unbounded amounts of RAM, which can block the whole system. Always invoke lean with memory bounds set by ulimit, and also set timeouts.
+Lean sometimes consumes unbounded amounts of RAM, which can block the whole system.
+Using `ulimit -v` is not really effective, because Lean reserves much more virtual memory space than the amount of resident RAM it actually needs.
+There's a `-M` limit in `lakefile.toml`. Whenever you run `lean` on new code that hasn't been built before, make sure to invoke it with a reasonable `-M` limit.
 Each lean process should not take more than 1GB of RAM, or 2GB if really needed.
 Each individual command in a lean file should take at most a few seconds, and keep lean files small enough so that each lean file takes at most one minute to compile, or a few minutes if really needed.
