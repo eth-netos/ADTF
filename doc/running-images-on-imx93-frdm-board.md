@@ -273,7 +273,15 @@ FB: acmd booti ${loadaddr} ${initrd_addr} ${fdt_addr}
 - `uuu` refuses file names without an extension, such as `imx-boot` and
   `Image`, and looks up files relative to its script, hence the links
   (`imx-boot.bin`, `Image.bin`, …).
-- `uuu` does not exit after `booti` (Q7).
+- `uuu` does not exit at the end of either stage (experiments 000007
+  and 000009, resolves Q7): apparently it waits to see its USB device
+  disconnect, which it does not notice in the container. So each stage
+  runs `uuu` in the background and stops it once the stage's device
+  (`1fc9:014e`, then `1fc9:0152`) has been gone from
+  `/sys/bus/usb/devices` for 2 s. Then, if `console_log.py` is logging
+  (D8), `boot_ram.sh` waits for `Starting kernel` in the part of the log
+  written during stage 2, and exits with 0. In experiment 000009, it
+  took 11.9 s from the serial downloader and 7.3 s from fastboot.
 - U-Boot expands `${loadaddr}`, `${fdt_addr}` and `${initrd_addr}` from
   its default environment: `0x80400000`, `0x83000000` and `0x83800000`
   (`strings` on our `u-boot.bin`, 2026-12-09). Our kernel needs 34.8 MiB
@@ -400,7 +408,11 @@ installed): it logs in and runs a command, and it recognises the output
 of SPL, TF-A, U-Boot and Linux (boot phases) so that agents can tell
 what state the board is in. SSH over Ethernet or over USB gadget
 networking can come later; `core-image-minimal` has no SSH server (build
-doc D14).
+doc D14). For now, `tools/frdm-imx93/console_send.py` types single lines
+(D8). Right after login, the shell sends a terminal size query
+(`ESC[6n`) and reads the answer from the console, which swallows the
+first characters typed next (experiment 000009); sending an empty line
+first avoids that.
 
 D7. **Agents use the board only when explicitly told to.** The human
 project owner makes sure to tell only one agent at a time, so the board
@@ -476,29 +488,35 @@ Steps 1 to 3 were done by the human project owner in experiment 000006.
    can open the console, with `<console>` the Cortex-A55 path of D5.
    Then test the script of D2.
 
-## Per-image workflow (planned)
+## Per-image workflow
 
 0. After a TF-A change: `bitbake imx-boot` (rebuilds `bl31` and packs it
    into `imx-boot`); after other changes, `bitbake core-image-minimal`.
 1. Start the console logger (D8) in the background:
-   `tools/frdm-imx93/console_log.py`. The human project owner powers
-   the board off and on (Q1). It enters the serial downloader (D1).
-2. `tools/frdm-imx93/boot_ram.sh` (D2).
+   `tools/frdm-imx93/console_log.py`. Then bring the board into the
+   serial downloader (D1): if Linux is running and responds,
+   `tools/frdm-imx93/console_send.py reboot` (experiment 000009);
+   otherwise the human project owner powers the board off and on (Q1).
+2. `tools/frdm-imx93/boot_ram.sh` (D2). It returns once the kernel has
+   started.
 3. Watch `~/board-logs/latest.log` through all phases: SPL, TF-A,
    U-Boot, Linux, until the login prompt; then log in with
    `tools/frdm-imx93/console_send.py root` and run commands the same
    way (D6, D10).
 
-These steps go into a script so that agents can run them, except
-step 1's power cycle for now (Q1).
+Agents can do all of this, except a power cycle when Linux does not
+respond (Q1).
 
 ## Open questions
 
-Q1. **How to power-cycle the board from the container** (postponed).
-For now, the human project owner power-cycles the board by unplugging
-the P1 cable, or with `uhubctl` on the host when P1 is powered from a
-USB hub port with per-port power switching (D3). P1 is specified for
-12 V–20 V USB PD, which a USB hub cannot provide. Options for later:
+Q1. **How to power-cycle the board from the container** (postponed). As
+long as Linux responds, `reboot` on the console brings the board back
+into the serial downloader (experiment 000009), so a power cycle is only
+needed when it does not. For now, the human project owner power-cycles
+the board by unplugging the P1 cable, or with `uhubctl` on the host when
+P1 is powered from a USB hub port with per-port power switching (D3). P1
+is specified for 12 V–20 V USB PD, which a USB hub cannot provide.
+Options for later:
 
 - a. *USB-controlled power outlet* for the PD power supply, e.g. a
   Gembird EnerGenie EG-PMS2, controlled with `sispmctl` over libusb
@@ -540,10 +558,3 @@ both USB devices that the container could reach through D4 and D5, with
 OpenOCD or the vendor's tools), or writing characters directly to the
 LPUART1 registers from early assembly code. Not needed until we hit
 such a case.
-
-Q7. How does `boot_ram.sh` know that the boot is done? `uuu` does not
-exit after `FB: acmd booti` (experiment 000007, attempt 3), so the
-script hangs although Linux boots. One idea: run stage 2's `uuu` in the
-background and stop it once the fastboot device has disappeared from
-`uuu -lsusb` (U-Boot leaves USB when it starts the kernel), and then
-report success only if the console log shows `Starting kernel`.
