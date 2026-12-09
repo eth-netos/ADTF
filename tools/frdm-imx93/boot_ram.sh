@@ -30,9 +30,9 @@ deploy="${1:-$default_deploy}"
 deploy="$(realpath "$deploy")"
 timeout="${UUU_TIMEOUT:-30}"
 console_log="${CONSOLE_LOG:-$HOME/board-logs/latest.log}"
-# U-Boot's downloads take a few seconds (experiment 000007); this is only a
-# guard against a stage 2 that never ends.
-stage2_limit=300
+# Each stage takes a few seconds (experiment 000007); this is only a guard
+# against a stage that never ends.
+stage_limit=300
 
 boot="$deploy/imx-boot"
 kernel="$deploy/Image"
@@ -96,18 +96,55 @@ wait_for() {
     done
 }
 
-# Succeeds if U-Boot's fastboot device (1fc9:0152) is on the USB bus. Reads
-# sysfs instead of asking uuu, so that it does not talk to the device
-# while uuu is using it.
-fastboot_present() {
-    local dev
+# Succeeds if a USB device with the given vendor and product ID is on the
+# bus. Reads sysfs instead of asking uuu, so that it does not talk to the
+# device while uuu is using it.
+usb_present() {
+    local vid="$1" pid="$2" dev
     for dev in /sys/bus/usb/devices/*; do
-        if [[ "$(cat "$dev/idVendor" 2>/dev/null)" == "1fc9" &&
-              "$(cat "$dev/idProduct" 2>/dev/null)" == "0152" ]]; then
+        if [[ "$(cat "$dev/idVendor" 2>/dev/null)" == "$vid" &&
+              "$(cat "$dev/idProduct" 2>/dev/null)" == "$pid" ]]; then
             return 0
         fi
     done
     return 1
+}
+
+# Runs a uuu script that ends with the board leaving USB, and returns once
+# the board's USB device (vendor and product ID) has been gone for two
+# seconds. uuu itself does not return then (experiment 000007 and
+# 000009): after its last command it waits to see the device disconnect,
+# which it apparently never learns about in this container.
+run_stage() {
+    local name="$1" script="$2" vid="$3" pid="$4"
+    local uuu_pid gone_polls=0 uuu_status=0
+    local deadline=$((SECONDS + stage_limit))
+    uuu "$script" &
+    uuu_pid=$!
+    while kill -0 "$uuu_pid" 2>/dev/null; do
+        if usb_present "$vid" "$pid"; then
+            gone_polls=0
+        else
+            gone_polls=$((gone_polls + 1))
+        fi
+        if ((gone_polls >= 4)); then
+            kill "$uuu_pid" 2>/dev/null || true
+            wait "$uuu_pid" 2>/dev/null || true
+            echo "boot_ram.sh: $name done, board has left $vid:$pid"
+            return 0
+        fi
+        if ((SECONDS >= deadline)); then
+            kill "$uuu_pid" 2>/dev/null || true
+            echo "boot_ram.sh: $name not done after ${stage_limit}s" >&2
+            exit 1
+        fi
+        sleep 0.5
+    done
+    wait "$uuu_pid" || uuu_status=$?
+    if ((uuu_status != 0)); then
+        echo "boot_ram.sh: uuu failed in $name ($uuu_status)" >&2
+        exit 1
+    fi
 }
 
 work_dir="$(mktemp -d)"
@@ -128,7 +165,8 @@ if [[ "$(board_protocol)" == "FB:" ]]; then
 else
     echo "boot_ram.sh: stage 1, serial downloader"
     wait_for "SDPS:"
-    uuu "$work_dir/sdp.uuu"
+    # The boot ROM's device leaves USB when SPL starts.
+    run_stage "stage 1" "$work_dir/sdp.uuu" 1fc9 014e
 fi
 echo "boot_ram.sh: stage 2, fastboot"
 wait_for "FB:"
@@ -140,40 +178,8 @@ else
     log_offset=""
 fi
 
-# uuu does not exit after "acmd booti" (experiment 000007), so it runs in
-# the background and is stopped once the fastboot device has been gone for
-# two seconds: U-Boot leaves USB when it starts the kernel.
-uuu "$work_dir/fastboot.uuu" &
-uuu_pid=$!
-gone_polls=0
-deadline=$((SECONDS + stage2_limit))
-while kill -0 "$uuu_pid" 2>/dev/null; do
-    if fastboot_present; then
-        gone_polls=0
-    else
-        gone_polls=$((gone_polls + 1))
-    fi
-    if ((gone_polls >= 4)); then
-        kill "$uuu_pid" 2>/dev/null || true
-        wait "$uuu_pid" 2>/dev/null || true
-        break
-    fi
-    if ((SECONDS >= deadline)); then
-        kill "$uuu_pid" 2>/dev/null || true
-        echo "boot_ram.sh: stage 2 not done after ${stage2_limit}s" >&2
-        exit 1
-    fi
-    sleep 0.5
-done
-if ((gone_polls < 4)); then
-    uuu_status=0
-    wait "$uuu_pid" || uuu_status=$?
-    if ((uuu_status != 0)); then
-        echo "boot_ram.sh: uuu failed in stage 2 ($uuu_status)" >&2
-        exit 1
-    fi
-fi
-echo "boot_ram.sh: U-Boot has left USB"
+# U-Boot's fastboot device leaves USB when U-Boot starts the kernel.
+run_stage "stage 2" "$work_dir/fastboot.uuu" 1fc9 0152
 
 if [[ -z "$log_offset" ]]; then
     echo "boot_ram.sh: no console log at $console_log, so whether the" \
