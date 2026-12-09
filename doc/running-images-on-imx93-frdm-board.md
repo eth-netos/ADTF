@@ -124,9 +124,9 @@ container on 2026-12-09:
 - The host's `plugdev` group is 46, like the container's. `ttyACM*` show
   up as group `dialout` in the container too, so the host's `dialout` is
   20, like the container's.
-- Not seen yet: whether the container can open the serial ports (the
-  read-only bind mount of D4), and whether they stay present while the
-  board has no power (Q5).
+- The container can open the console port through the read-only bind
+  mount of D4 (experiment 000007). Not seen yet: whether the ports stay
+  present while the board has no power (Q5).
 
 ### The container
 
@@ -143,8 +143,8 @@ container on 2026-12-09:
 How the board boots with SW1 at `0001` (D1) and `uuu` (D2). "Console"
 means the first CH342F port (LPUART1, `ttyLP0`). Facts about our build
 were checked by an agent on 2026-12-02 in `DEPLOY_DIR_IMAGE` and in the
-`imx-atf` submodule; how SPL loads the rest over USB is from the strings
-in our SPL, and still to be seen on the board (Q2).
+`imx-atf` submodule. All phases were seen on the board's console in
+experiment 000007.
 
 | # | Phase           | Runs on, where       | Output        | Loaded by       |
 |---|-----------------|----------------------|---------------|-----------------|
@@ -219,11 +219,11 @@ then lands in the boot ROM's USB downloader, so a bad image can never
 stop the board from accepting the next one, as long as the board can be
 reset (G2). The eMMC is not needed for booting at all.
 
-D2. **Images are booted from RAM, loaded with `uuu` over USB (P2).**
-`uuu` sends `imx-boot` to the boot ROM (SDP), U-Boot then starts
-fastboot, and `uuu` sends the kernel, device tree and root file system
-(as a RAM disk) into RAM and boots them. Nothing is written to the eMMC,
-so a new image takes seconds and does not wear out flash.
+D2. **Images are booted from RAM, loaded with `uuu` over USB (P2)**
+(resolves Q2). `uuu` sends `imx-boot` to the boot ROM (SDP), U-Boot then
+starts fastboot, and `uuu` sends the kernel, device tree and root file
+system (as a RAM disk) into RAM and boots them. Nothing is written to
+the eMMC, so a new image takes seconds and does not wear out flash.
 
 The RAM disk is built by the `meta-adtf` fragment
 (`IMAGE_FSTYPES:append = " cpio.gz.u-boot"`, commit `652437a`; built in
@@ -236,14 +236,21 @@ core-image-minimal-imx93-11x11-lpddr4x-frdm.rootfs.cpio.gz.u-boot
 It is 5.8 MB, a U-Boot "AArch64 Linux RAMDisk Image" with `/init` ->
 `/sbin/init`.
 
-`tools/frdm-imx93/boot_ram.sh` writes the `uuu` script with the full
-paths of the files in `DEPLOY_DIR_IMAGE` and runs it; `--dry-run` prints
-it instead. Still to be tested on the board (Q2). With short file names
-(`rootfs.cpio.gz.u-boot` stands for the RAM disk file above):
+`tools/frdm-imx93/boot_ram.sh` does this in two stages, each a `uuu`
+process of its own, with a script it writes into a temporary directory
+next to links to the files in `DEPLOY_DIR_IMAGE`; `--dry-run` prints the
+scripts. It worked in experiment 000007 (attempt 3): Linux booted 1.5 s
+after the second stage started, with a login prompt 15 s later. With
+the files' real names (`rootfs.cpio.gz.u-boot` stands for the RAM disk
+file above):
 
 ```
+# Stage 1, boot ROM's serial downloader (1fc9:014e)
 uuu_version 1.5.0
 SDPS: boot -f imx-boot
+
+# Stage 2, U-Boot's fastboot (1fc9:0152)
+uuu_version 1.5.0
 FB: ucmd setenv fastboot_buffer ${loadaddr}
 FB: download -f Image
 FB: ucmd setenv fastboot_buffer ${fdt_addr}
@@ -254,6 +261,19 @@ FB: ucmd setenv bootargs console=ttyLP0,115200 earlycon rdinit=/sbin/init
 FB: acmd booti ${loadaddr} ${initrd_addr} ${fdt_addr}
 ```
 
+- Stage 1 sends the whole `imx-boot` (the `sd` boot container) to the
+  boot ROM, and SPL then loads TF-A and U-Boot from the rest of it over
+  the same USB connection ("Boot Stage: USB boot" on the console).
+- Two `uuu` processes, because a running `uuu` in the container never
+  noticed U-Boot's fastboot device appearing after the serial download
+  (experiment 000007, attempt 2), probably because libusb learns about
+  new devices from kernel events that do not reach the container. Each
+  stage starts when a fresh `uuu -lsusb` shows the board in that stage.
+  If the board is already in fastboot, stage 1 is skipped.
+- `uuu` refuses file names without an extension, such as `imx-boot` and
+  `Image`, and looks up files relative to its script, hence the links
+  (`imx-boot.bin`, `Image.bin`, …).
+- `uuu` does not exit after `booti` (Q7).
 - U-Boot expands `${loadaddr}`, `${fdt_addr}` and `${initrd_addr}` from
   its default environment: `0x80400000`, `0x83000000` and `0x83800000`
   (`strings` on our `u-boot.bin`, 2026-12-09). Our kernel needs 34.8 MiB
@@ -311,9 +331,8 @@ step 3 of "One-time setup"):
 - The cgroup rules allow every USB and `ttyACM` device in principle;
   file permissions (D5) keep the container to the board's devices,
   because the container user is not root and has no capabilities.
-- Works for `uuu` (experiment 000006). Still to be checked: that a char
-  device on a read-only bind mount can still be opened for writing (it
-  should: read-only mounts block writes to files, not to devices).
+- Works for `uuu` (experiment 000006) and for the serial console
+  through the read-only `/host-dev` mount (experiment 000007).
 - The volume keeps `/home/ubuntu`, so recreating the container loses
   nothing but running processes.
 
@@ -503,14 +522,6 @@ USB hub port with per-port power switching (D3). P1 is specified for
   power LED would tell. (P2 and P16 are on root hub port `3-1`, which
   `uhubctl` does not list.)
 
-Q2. Does the `uuu` script of D2 work as written: which product ID U-Boot
-shows (the boot ROM shows `1fc9:014e`, experiment 000006), whether the
-`sd` boot container (`imx-boot-…-sd.bin-flash_singleboot`) is accepted
-over SDP, and whether downloading to the addresses of D2 works (they are
-far enough apart, D2, but U-Boot's own fastboot buffer is
-`CONFIG_FASTBOOT_BUF_ADDR=0x82800000`, `CONFIG_FASTBOOT_BUF_SIZE=
-0x20000000` in `imx93_11x11_frdm_defconfig`)?
-
 Q4. What is `SYS_nRST` (P19) wired to (PMIC reset input or the SoC's
 `POR_B`), and which pin is ground? Only relevant for Q1 b.
 
@@ -529,3 +540,10 @@ both USB devices that the container could reach through D4 and D5, with
 OpenOCD or the vendor's tools), or writing characters directly to the
 LPUART1 registers from early assembly code. Not needed until we hit
 such a case.
+
+Q7. How does `boot_ram.sh` know that the boot is done? `uuu` does not
+exit after `FB: acmd booti` (experiment 000007, attempt 3), so the
+script hangs although Linux boots. One idea: run stage 2's `uuu` in the
+background and stop it once the fastboot device has disappeared from
+`uuu -lsusb` (U-Boot leaves USB when it starts the kernel), and then
+report success only if the console log shows `Starting kernel`.
