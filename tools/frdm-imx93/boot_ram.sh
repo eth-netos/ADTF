@@ -7,10 +7,15 @@
 # fastboot, in which case the first stage is skipped. See D2 in
 # doc/running-images-on-imx93-frdm-board.md.
 #
+# Exits with 0 once U-Boot has left USB to start the kernel and, if the
+# console is being logged (console_log.py), the log shows
+# "Starting kernel".
+#
 # Usage: boot_ram.sh [--dry-run] [DEPLOY_DIR_IMAGE]
 # --dry-run prints the uuu scripts instead of running them.
 # UUU_TIMEOUT (seconds, default 30) is how long to wait for the board in
-# each stage.
+# each stage, and for "Starting kernel" in the console log.
+# CONSOLE_LOG (default ~/board-logs/latest.log) is the console log.
 
 set -euo pipefail
 
@@ -24,6 +29,10 @@ default_deploy+="/imx93-11x11-lpddr4x-frdm"
 deploy="${1:-$default_deploy}"
 deploy="$(realpath "$deploy")"
 timeout="${UUU_TIMEOUT:-30}"
+console_log="${CONSOLE_LOG:-$HOME/board-logs/latest.log}"
+# U-Boot's downloads take a few seconds (experiment 000007); this is only a
+# guard against a stage 2 that never ends.
+stage2_limit=300
 
 boot="$deploy/imx-boot"
 kernel="$deploy/Image"
@@ -87,6 +96,20 @@ wait_for() {
     done
 }
 
+# Succeeds if U-Boot's fastboot device (1fc9:0152) is on the USB bus. Reads
+# sysfs instead of asking uuu, so that it does not talk to the device
+# while uuu is using it.
+fastboot_present() {
+    local dev
+    for dev in /sys/bus/usb/devices/*; do
+        if [[ "$(cat "$dev/idVendor" 2>/dev/null)" == "1fc9" &&
+              "$(cat "$dev/idProduct" 2>/dev/null)" == "0152" ]]; then
+            return 0
+        fi
+    done
+    return 1
+}
+
 work_dir="$(mktemp -d)"
 trap 'rm -rf "$work_dir"' EXIT
 ln -s "$boot" "$work_dir/imx-boot.bin"
@@ -109,4 +132,60 @@ else
 fi
 echo "boot_ram.sh: stage 2, fastboot"
 wait_for "FB:"
-uuu "$work_dir/fastboot.uuu"
+
+# Only the part of the console log written from now on counts.
+if [[ -f "$console_log" ]]; then
+    log_offset=$(($(stat -L -c %s "$console_log") + 1))
+else
+    log_offset=""
+fi
+
+# uuu does not exit after "acmd booti" (experiment 000007), so it runs in
+# the background and is stopped once the fastboot device has been gone for
+# two seconds: U-Boot leaves USB when it starts the kernel.
+uuu "$work_dir/fastboot.uuu" &
+uuu_pid=$!
+gone_polls=0
+deadline=$((SECONDS + stage2_limit))
+while kill -0 "$uuu_pid" 2>/dev/null; do
+    if fastboot_present; then
+        gone_polls=0
+    else
+        gone_polls=$((gone_polls + 1))
+    fi
+    if ((gone_polls >= 4)); then
+        kill "$uuu_pid" 2>/dev/null || true
+        wait "$uuu_pid" 2>/dev/null || true
+        break
+    fi
+    if ((SECONDS >= deadline)); then
+        kill "$uuu_pid" 2>/dev/null || true
+        echo "boot_ram.sh: stage 2 not done after ${stage2_limit}s" >&2
+        exit 1
+    fi
+    sleep 0.5
+done
+if ((gone_polls < 4)); then
+    uuu_status=0
+    wait "$uuu_pid" || uuu_status=$?
+    if ((uuu_status != 0)); then
+        echo "boot_ram.sh: uuu failed in stage 2 ($uuu_status)" >&2
+        exit 1
+    fi
+fi
+echo "boot_ram.sh: U-Boot has left USB"
+
+if [[ -z "$log_offset" ]]; then
+    echo "boot_ram.sh: no console log at $console_log, so whether the" \
+        "kernel started is not checked" >&2
+    exit 0
+fi
+deadline=$((SECONDS + timeout))
+until tail -c "+$log_offset" "$console_log" | grep -q "Starting kernel"; do
+    if ((SECONDS >= deadline)); then
+        echo "boot_ram.sh: no \"Starting kernel\" in $console_log" >&2
+        exit 1
+    fi
+    sleep 0.5
+done
+echo "boot_ram.sh: kernel started (see $console_log)"
