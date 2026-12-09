@@ -6,11 +6,11 @@
 	url = https://github.com/samuelgruetter/kraken.git
 [submodule "imx-atf"]
 	path = imx-atf
-	url = https://github.com/nxp-imx/imx-atf.git
-	branch = lf_v2.14
+	url = https://github.com/samuelgruetter/imx-atf.git
+	branch = adtf
 [submodule "linux"]
 	path = linux
-	url = https://github.com/nxp-imx/linux-imx.git
-	branch = lf-6.18.y
+	url = https://github.com/samuelgruetter/linux-imx.git
+	branch = adtf
 	shallow = true
 	update = none
