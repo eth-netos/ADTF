@@ -68,6 +68,8 @@ an agent on 2026-12-02), unless stated otherwise.
 
 The serial downloader uses the USB port P2 (USB1). With SW1 at `0001`,
 the boot ROM waits for an image over USB after every power-on and reset.
+On our board, `0001` is switch 1 up and switches 2 to 4 down, looking at
+the numbers 1234 printed on the switch (experiment 000006).
 
 ### Debug UART
 
@@ -76,7 +78,7 @@ Cortex-A55 console (LPUART1, which Linux calls `ttyLP0`, matching
 `SERIAL_CONSOLES = "115200;ttyLP0"` of our build), the second is the
 Cortex-M33 console. Settings: 115200 baud, 8N1. U-Boot's documentation
 for this board says the console shows up as `/dev/ttyACM0` on a Linux
-host.
+host, which is what we see (experiment 000006).
 
 ### Our build (checked by an agent on 2026-12-02)
 
@@ -90,12 +92,47 @@ host.
   `uuu` talks to after loading the boot container.
 - Root logs in on the console without a password (D10).
 
-### The container today
+### The board on our desktop (experiment 000006)
 
-- No USB or serial devices: no `/dev/bus/usb`, no `/dev/ttyACM*`. The
-  container is started with `--cap-drop ALL` and without any `--device`
-  options (`setup/adtf3-sandbox/README.md`), so it cannot create device
-  nodes either.
+Seen by the human project owner on the host, and by an agent in the
+container on 2026-12-09:
+
+- With SW1 at `0001` and the cables of D3 plugged in, `lsusb` on the
+  host shows two new devices:
+
+  ```
+  Bus 003 Device 005: ID 1a86:55d2 QinHeng Electronics USB Dual_Serial
+  Bus 003 Device 006: ID 1fc9:014e NXP Semiconductors OO Blank 93
+  ```
+
+  So 5 V on P1 is enough for the boot ROM to start and wait in the
+  serial downloader.
+- The CH342F uses Linux's `cdc_acm` driver: its first port (USB interface
+  0) is `ttyACM0`, its second (interface 2) `ttyACM1`, both major 166,
+  owned by `root:dialout` with mode `0660`. The host's standard udev
+  rules give them stable names that include this board's CH342F serial
+  number:
+
+  ```
+  /dev/serial/by-id/usb-1a86_USB_Dual_Serial_58BE031635-if00 -> ../../ttyACM0
+  /dev/serial/by-id/usb-1a86_USB_Dual_Serial_58BE031635-if02 -> ../../ttyACM1
+  ```
+
+- In the container (recreated with the options of D4), `uuu -lsusb`
+  lists the board: `3:2  MX93  SDPS:  0x1FC9 0x014E  0x0001`. The
+  board's USB device belongs to `plugdev`, as the D5 rule sets.
+- The host's `plugdev` group is 46, like the container's. `ttyACM*` show
+  up as group `dialout` in the container too, so the host's `dialout` is
+  20, like the container's.
+- Not seen yet: whether the container can open the serial ports (the
+  read-only bind mount of D4), and whether they stay present while the
+  board has no power (Q5).
+
+### The container
+
+- Started with `--cap-drop ALL`, so it cannot create device nodes. Since
+  experiment 000006, it is started with the options of D4
+  (`setup/adtf3-sandbox/README.md`).
 - Installed already (adtf3 Dockerfile): `uuu` 1.5.243 (NXP's Universal
   Update Utility, uses libusb), `picocom`, `minicom`, `socat`,
   `python3-serial` and `pexpect`. The `ubuntu` user is in the groups
@@ -225,7 +262,9 @@ D3. **Cables:** P1 to a USB PD power supply (12 V–20 V), P2 to the
 desktop (`uuu`), P16 to the desktop (console). Ethernet is not needed
 for G1–G3. For the first tests, P1 gets 5 V from a USB port of the
 desktop or of a hub instead, which is below the specified 12 V–20 V but
-reportedly worked before (Q1).
+reportedly worked before (Q1). In experiment 000006, P2 and P16 are in
+the left front USB ports of the desktop and P1 in the bottom right USB
+port at its back, all with USB-C to USB-A cables.
 
 D4. **The container gets USB and serial access through device cgroup
 rules and bind mounts, not `--device`** *(proposed)*. `--device` only
@@ -259,16 +298,17 @@ step 3 of "One-time setup"):
 - The cgroup rules allow every USB and `ttyACM` device in principle;
   file permissions (D5) keep the container to the board's devices,
   because the container user is not root and has no capabilities.
-- To be checked when setting this up: that a char device on a
-  read-only bind mount can still be opened for writing (it should:
-  read-only mounts block writes to files, not to devices).
+- Works for `uuu` (experiment 000006). Still to be checked: that a char
+  device on a read-only bind mount can still be opened for writing (it
+  should: read-only mounts block writes to files, not to devices).
 - The volume keeps `/home/ubuntu`, so recreating the container loses
   nothing but running processes.
 
-D5. **Host udev rules give the `plugdev` group access** *(proposed)*.
-The file `/etc/udev/rules.d/70-adtf-frdm-imx93.rules` on the host
-(written once with `sudo`, then `sudo udevadm control --reload-rules`
-and `sudo udevadm trigger`):
+D5. **A host udev rule gives the `plugdev` group access to the board's
+USB device; the serial ports use the host's standard names and the
+`dialout` group.** The file `/etc/udev/rules.d/70-adtf-frdm-imx93.rules`
+on the host (written once with `sudo`, then
+`sudo udevadm control --reload-rules` and `sudo udevadm trigger`):
 
 ```
 # FRDM i.MX93 board, for the ADTF container (see
@@ -280,15 +320,29 @@ SUBSYSTEM=="usb", ATTR{idVendor}=="1fc9", ATTR{idProduct}=="014e", \
 # Our U-Boot in fastboot mode.
 SUBSYSTEM=="usb", ATTR{idVendor}=="1fc9", ATTR{idProduct}=="0152", \
   GROUP="plugdev", MODE="0660"
-
-# CH342F dual UART on P16: first port Cortex-A55, second Cortex-M33.
-SUBSYSTEM=="tty", ATTRS{idVendor}=="1a86", ATTRS{idProduct}=="55d2", \
-  ATTRS{bInterfaceNumber}=="00", GROUP="plugdev", MODE="0660", \
-  SYMLINK+="adtf/frdm-a55"
-SUBSYSTEM=="tty", ATTRS{idVendor}=="1a86", ATTRS{idProduct}=="55d2", \
-  ATTRS{bInterfaceNumber}=="02", GROUP="plugdev", MODE="0660", \
-  SYMLINK+="adtf/frdm-m33"
 ```
+
+The serial ports need no rule of our own (experiment 000006): Linux
+already makes them `root:dialout`, mode `0660`, the container's `ubuntu`
+user is in `dialout` (20, the same number on the host), and the host's
+standard udev rules create stable symlinks, which resolve correctly
+inside the container's `/host-dev` (D4). The console of the Cortex-A55
+is
+
+```
+/host-dev/serial/by-id/usb-1a86_USB_Dual_Serial_58BE031635-if00
+```
+
+and the Cortex-M33's is the same with `-if02`. The number in the middle
+is this board's CH342F serial number; another board has another one.
+
+The first version of this decision also had rules for the two serial
+ports (group `plugdev` and symlinks `/dev/adtf/frdm-a55` and
+`/dev/adtf/frdm-m33`). In experiment 000006 they had no effect, although
+their conditions match the ports' attributes (`1a86:55d2`, interface `00`
+and `02`, checked by an agent in `/sys`). The cause was not
+investigated, because the standard names make them unnecessary; they can
+be deleted from the host's file.
 
 Where the numbers come from (checked by an agent on 2026-12-04):
 
@@ -302,25 +356,11 @@ Where the numbers come from (checked by an agent on 2026-12-04):
   build uses (`bb41975ae`, in BitBake's download directory;
   `UBOOT_CONFIG_BASENAME = "imx93_11x11_frdm"` from `bitbake-getvar`).
   `uuu` also knows this ID (`ConfigItem{"FB:", …, NXP_VID, 0x0152}`).
-- `1a86`, WCH's vendor ID: WCH's Linux driver documentation. **`55d2`,
-  the CH342F's product ID, is not verified**: it comes from an agent's
-  memory of WCH's ID list, and no source found on 2026-12-04 confirms
-  it.
-- `bInterfaceNumber` `00` and `02`: **not verified either**. A USB CDC-ACM
-  serial port has a control interface and a data interface, so a dual
-  port chip normally has its control interfaces at 0 and 2, and Linux
-  attaches each `ttyACM` device to the control interface. WCH says the
-  CH342 works with Linux's standard `cdc_acm` driver.
-- `plugdev`: group 46 in the container (`id`). The rules only give the
-  container access if the host's `plugdev` has the same number
-  (`getent group plugdev` on the host). Otherwise use the host group
-  whose number matches a group of the container's `ubuntu` user.
-
-To check during setup, with the board connected, on the host: `lsusb`
-(the CH342F's ID, and `1fc9:014e` while the board waits in the serial
-downloader), `udevadm info -a -n /dev/ttyACM0` (the
-`bInterfaceNumber` of each port), and `ls -l /dev/adtf/ /dev/ttyACM*`
-(the symlinks exist and the ports belong to `plugdev`).
+- Both IDs seen with `lsusb` and `uuu -lsusb` in experiment 000006:
+  `1fc9:014e` while the board waits in the serial downloader; `1fc9:0152`
+  not yet, because U-Boot has not run.
+- `plugdev`: group 46 in the container (`id`) and on the host
+  (`getent group plugdev`, experiment 000006).
 
 D6. **Commands in the booted Linux run over the serial console**, driven
 by a script in this repo (`pexpect` on top of `pyserial`, both
@@ -361,6 +401,8 @@ SSH server, which the image does not have.
 
 ## One-time setup
 
+Steps 1 to 3 were done by the human project owner in experiment 000006.
+
 1. Physical: set SW1 to `0001`, connect P1, P2 and P16 (D3).
 2. Host, with `sudo`: check the `plugdev` group number, write the udev
    rules file of D5, reload the rules, replug the board's USB cables,
@@ -388,14 +430,14 @@ SSH server, which the image does not have.
      "$(whoami)-adtf3-image"
    ```
 
-   The first lines are the `docker run` command of
-   `setup/adtf3-sandbox/README.md`; once this works, the README gets the
-   new options too.
+   This is the `docker run` command of `setup/adtf3-sandbox/README.md`,
+   which has the new options since experiment 000006.
 4. Build: done. The `meta-adtf` fragment builds the RAM disk (D2) and
    allows the root login (D10); experiment 000005.
-5. Container: check that `uuu -lsusb` sees the board after a power-on,
-   and that `picocom -b 115200 /host-dev/adtf/frdm-a55` shows the
-   console. Then test the script of D2.
+5. Container: check that `uuu -lsusb` sees the board after a power-on
+   (done, experiment 000006), and that `picocom -b 115200 <console>`
+   can open the console, with `<console>` the Cortex-A55 path of D5.
+   Then test the script of D2.
 
 ## Per-image workflow (planned)
 
@@ -431,27 +473,33 @@ USB hub port with per-port power switching (D3). P1 is specified for
 - d. If 5 V on P1 turns out to work reliably: `uhubctl` from inside the
   container. It talks to the hub over libusb, so it would need a D5
   rule for the hub's USB IDs and `uhubctl` in the adtf3 Dockerfile.
+  First, find out whether the port P1 is plugged into can be switched:
+  `sudo uhubctl` on the host lists four hubs with per-port power
+  switching (`1-1`, `2-1`, `3-10`, `4-6`), but not the root hubs, and P1
+  carries no USB data, so the list does not show which port it is in.
+  Switching ports off one by one with
+  `sudo uhubctl -l <hub> -p <port> -a off` and watching the board's
+  power LED would tell. (P2 and P16 are on root hub port `3-1`, which
+  `uhubctl` does not list.)
 
-Q2. Does the `uuu` script of D2 work as written: which product IDs the
-boot ROM and U-Boot show, whether the `sd` boot container
-(`imx-boot-…-sd.bin-flash_singleboot`) is accepted over SDP, and
-whether U-Boot's `${loadaddr}`, `${fdt_addr}` and `${initrd_addr}` are
-far enough apart for our kernel and RAM disk? (Our U-Boot's own fastboot
-buffer is `CONFIG_FASTBOOT_BUF_ADDR=0x82800000`,
-`CONFIG_FASTBOOT_BUF_SIZE=0x20000000` in
-`imx93_11x11_frdm_defconfig`.)
+Q2. Does the `uuu` script of D2 work as written: which product ID U-Boot
+shows (the boot ROM shows `1fc9:014e`, experiment 000006), whether the
+`sd` boot container (`imx-boot-…-sd.bin-flash_singleboot`) is accepted
+over SDP, and whether U-Boot's `${loadaddr}`, `${fdt_addr}` and
+`${initrd_addr}` are far enough apart for our kernel and RAM disk? (Our
+U-Boot's own fastboot buffer is `CONFIG_FASTBOOT_BUF_ADDR=0x82800000`,
+`CONFIG_FASTBOOT_BUF_SIZE=0x20000000` in `imx93_11x11_frdm_defconfig`.)
 
 Q4. What is `SYS_nRST` (P19) wired to (PMIC reset input or the SoC's
 `POR_B`), and which pin is ground? Only relevant for Q1 b.
 
-Q5. Is the CH342F handled by `cdc_acm` (`ttyACM*`, major 166) or by
-WCH's `ch341`-style driver (`ttyUSB*`, major 188) on the desktop's
-kernel, and is it powered over P16, so that its two serial ports stay
-present while the board is off? Checked during setup with `lsusb` and
-`ls -l /dev/ttyACM* /dev/ttyUSB*` on the host. This matters for D8: if
-the ports disappear with the board's power, the logger has to reopen
-them at every power-on, and the first lines (SPL, maybe TF-A) could be
-lost.
+Q5. Is the CH342F powered over P16, so that its two serial ports stay
+present while the board has no power on P1? (It uses `cdc_acm`, so the
+ports are `ttyACM*`, experiment 000006.) To check: unplug P1 and see
+whether the `/dev/serial/by-id/usb-1a86_*` links stay. This matters for
+D8: if the ports disappear with the board's power, the logger has to
+reopen them at every power-on, and the first lines (SPL, maybe TF-A)
+could be lost.
 
 Q6. How do we debug a TF-A that hangs or crashes before it prints
 anything (phase 4, before `bl31_early_platform_setup2`)? Options: the
