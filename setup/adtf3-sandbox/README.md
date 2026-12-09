@@ -66,6 +66,10 @@ docker run -dit --init --name "$(whoami)-adtf3-sandbox" \
   --mount type=volume,source="$(whoami)-adtf3-volume",target=/home/ubuntu,volume-subpath=home-ubuntu \
   --mount type=volume,source="$(whoami)-adtf3-volume",target=/tmp,volume-subpath=tmp \
   --mount type=volume,source="$(whoami)-adtf3-volume",target=/var/tmp,volume-subpath=var-tmp \
+  --device-cgroup-rule='c 189:* rmw' \
+  --device-cgroup-rule='c 166:* rmw' \
+  -v /dev/bus/usb:/dev/bus/usb \
+  -v /dev:/host-dev:ro \
   "$(whoami)-adtf3-image"
 ```
 
