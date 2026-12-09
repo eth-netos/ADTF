@@ -41,12 +41,16 @@ NOTICE:  BL31: Built : 15:34:26, Dec  9 2026
 
 So the Cortex-A55 cores (DID3) have one valid DRAM region, all 2 GiB,
 with read, write and execute for secure and non-secure, privileged and
-user accesses (`0x7777`), and its GLBAC is not locked. The configuration
-table also has a secure-only OP-TEE region (region 1, from `BL32_BASE`)
-for DID3, but the hardware does not show it as valid. (`-dirty` comes
-from `meta-freescale`'s patch, which the recipe applies on top of the
-submodule; the build time is the commit time of 31d691656, BitBake's
-`SOURCE_DATE_EPOCH`.)
+user accesses (`0x7777`), and its GLBAC is not locked. This matches the
+configuration: `plat/imx/imx93/trdc_config.h` has two tables for the
+DRAM regions, selected by `#if defined(SPD_opteed) ||
+defined(SPD_trusty)`. Our build has no OP-TEE (build doc D15) and so
+uses the second one, with 11 entries: one region of all 2 GiB for each
+domain. The first one would split the A55's DRAM into three regions,
+with a secure-only one for OP-TEE at `BL32_BASE` (`0x96000000`).
+(`-dirty` comes from `meta-freescale`'s patch, which the recipe applies
+on top of the submodule; the build time is the commit time of 31d691656,
+BitBake's `SOURCE_DATE_EPOCH`.)
 
 Linux came up 14.6 s after `Starting kernel`. The kernel's message:
 
