@@ -1,0 +1,14 @@
+#!/bin/sh
+# Prints the first bytes of the ADTF cafe page (drivers/misc/adtf_cafe.c in
+# the linux submodule) as 16-bit words, from /proc/adtf_cafe.
+# Usage: cafe-read [NUMBER_OF_BYTES]   (default 32)
+#
+# Uses only what core-image-minimal's BusyBox has: its hexdump prints
+# 16-bit words by default, and its head and od lack -c and -t.
+
+n="${1:-32}"
+if [ ! -r /proc/adtf_cafe ]; then
+    echo "cafe-read: /proc/adtf_cafe is missing" >&2
+    exit 1
+fi
+hexdump -n "$n" /proc/adtf_cafe

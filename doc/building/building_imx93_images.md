@@ -90,6 +90,7 @@ meta-adtf/
   recipes-bsp/firmware-imx/firmware-ele-imx_%.bbappend         # D1
   recipes-bsp/firmware-imx/imx-boot-firmware-files_%.bbappend  # D1
   recipes-kernel/linux/linux-imx_%.bbappend       # D9
+  recipes-adtf/cafe-read/cafe-read.bb    # reads the kernel's cafe page
 ```
 
 - `.bbappend` files point recipes at our submodules.
@@ -116,8 +117,9 @@ the same way as TF-A (D18; revised on 2026-11-30, before it used
 commit on `SRCBRANCH` in the submodule. Patches in the recipe's `SRC_URI`
 would still be applied (there are none at the pinned `meta-freescale`).
 BitBake copies the submodule into `DL_DIR`, which is accepted.
-`SRCBRANCH` is `lf-6.18.y` for now; before the first commit of our own in
-the submodule, we pick a new branch name and set it there.
+`SRCBRANCH` is `adtf`, the branch of our own commits, which the human
+project owner created at `6e694eda4` (changed from `lf-6.18.y` on
+2026-12-09).
 
 The submodule is https://github.com/nxp-imx/linux-imx, branch `lf-6.18.y`,
 at `6e694eda4` (Linux 6.18.37, tag `lf-6.18.37-2.1.0`, the commit the
@@ -227,9 +229,9 @@ file `meta-adtf/recipes-bsp/imx-atf/imx-atf_%.bbappend` sets
 `ATF_SRC = "git://${ADTF_REPO_ROOT}/imx-atf;protocol=file"`,
 `SRCBRANCH` and `SRCREV = "${AUTOREV}"`, so BitBake builds the newest
 commit on `SRCBRANCH` in the submodule, and the branch name is the only
-setting. Uncommitted changes are not built. `SRCBRANCH` is `lf_v2.14`
-for now; before the first commit of our own in the submodule, we pick a
-new branch name and set it there.
+setting. Uncommitted changes are not built. `SRCBRANCH` is `adtf`, the
+branch of our own commits, which the human project owner created at
+`af9eb2c17` (changed from `lf_v2.14` on 2026-12-09).
 
 - Tested on 2026-11-27: `bitbake -c unpack imx-atf` (17 s) cloned the
   submodule into `DL_DIR` (`git2/<path of the submodule>`) and unpacked

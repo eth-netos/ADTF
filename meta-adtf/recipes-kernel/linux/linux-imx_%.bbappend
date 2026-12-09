@@ -4,5 +4,5 @@
 # none at the pinned meta-freescale revision).
 LINUX_IMX_SRC = "git://${ADTF_REPO_ROOT}/linux;protocol=file;\
 branch=${SRCBRANCH}"
-SRCBRANCH = "lf-6.18.y"
+SRCBRANCH = "adtf"
 SRCREV = "${AUTOREV}"
