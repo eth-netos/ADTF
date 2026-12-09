@@ -236,9 +236,10 @@ core-image-minimal-imx93-11x11-lpddr4x-frdm.rootfs.cpio.gz.u-boot
 It is 5.8 MB, a U-Boot "AArch64 Linux RAMDisk Image" with `/init` ->
 `/sbin/init`.
 
-The `uuu` script, run from `DEPLOY_DIR_IMAGE`, still to be tested (Q2).
-`rootfs.cpio.gz.u-boot` stands for the RAM disk file above (the board
-script will pass its full name):
+`tools/frdm-imx93/boot_ram.sh` writes the `uuu` script with the full
+paths of the files in `DEPLOY_DIR_IMAGE` and runs it; `--dry-run` prints
+it instead. Still to be tested on the board (Q2). With short file names
+(`rootfs.cpio.gz.u-boot` stands for the RAM disk file above):
 
 ```
 uuu_version 1.5.0
@@ -249,9 +250,21 @@ FB: ucmd setenv fastboot_buffer ${fdt_addr}
 FB: download -f imx93-11x11-frdm.dtb
 FB: ucmd setenv fastboot_buffer ${initrd_addr}
 FB: download -f rootfs.cpio.gz.u-boot
-FB: ucmd setenv bootargs console=ttyLP0,115200 rdinit=/sbin/init
+FB: ucmd setenv bootargs console=ttyLP0,115200 earlycon rdinit=/sbin/init
 FB: acmd booti ${loadaddr} ${initrd_addr} ${fdt_addr}
 ```
+
+- U-Boot expands `${loadaddr}`, `${fdt_addr}` and `${initrd_addr}` from
+  its default environment: `0x80400000`, `0x83000000` and `0x83800000`
+  (`strings` on our `u-boot.bin`, 2026-12-09). Our kernel needs 34.8 MiB
+  in memory (`image_size` in the header of `Image`), so it ends at
+  `0x826d0000`, below the device tree; the device tree (60 KB) ends far
+  below the RAM disk.
+- `earlycon` makes the kernel print on the console before its serial
+  driver is up, as U-Boot's own default `console` setting does.
+- `acmd` starts `booti` without waiting for an answer, because U-Boot
+  leaves USB when the kernel starts. For the same reason, the script
+  does not end with `FB: done`.
 
 Alternative for later, if a persistent root file system is needed:
 `uuu` writes the `.wic` image to the eMMC (`uuu -b emmc_all`), and
@@ -380,8 +393,13 @@ never be missed. A logger process opens the console port before the
 board is powered on and writes everything it reads, with timestamps, to
 one log file per boot attempt, which agents read afterwards; the D6
 script reads from the same stream rather than opening the port a second
-time. Whether this works depends on the CH342F staying present while the
-board is off (Q5).
+time. Implemented in `tools/frdm-imx93/console_log.py` (log files
+`~/board-logs/console-<time>.log`, with `~/board-logs/latest.log`
+pointing to the newest; it waits for a missing port and reopens a lost
+one), and `tools/frdm-imx93/console_send.py`, which only writes a line
+to the port. Both were tested with a pair of pseudo-terminals (`socat`),
+not yet with the board. Whether this works depends on the CH342F staying
+present while the board is off (Q5).
 
 D9. **TF-A also prints after boot and on crashes.** Once we change TF-A,
 our submodule branch registers the console with `CONSOLE_FLAG_BOOT |
@@ -443,11 +461,14 @@ Steps 1 to 3 were done by the human project owner in experiment 000006.
 
 0. After a TF-A change: `bitbake imx-boot` (rebuilds `bl31` and packs it
    into `imx-boot`); after other changes, `bitbake core-image-minimal`.
-1. Start the console logger (D8). The human project owner powers the
-   board off and on (Q1). It enters the serial downloader (D1).
-2. `uuu` with the script of D2, using files from `DEPLOY_DIR_IMAGE`.
-3. Watch the console log through all phases: SPL, TF-A, U-Boot, Linux,
-   until the login prompt; then log in as root and run commands (D6).
+1. Start the console logger (D8) in the background:
+   `tools/frdm-imx93/console_log.py`. The human project owner powers
+   the board off and on (Q1). It enters the serial downloader (D1).
+2. `tools/frdm-imx93/boot_ram.sh` (D2).
+3. Watch `~/board-logs/latest.log` through all phases: SPL, TF-A,
+   U-Boot, Linux, until the login prompt; then log in with
+   `tools/frdm-imx93/console_send.py root` and run commands the same
+   way (D6, D10).
 
 These steps go into a script so that agents can run them, except
 step 1's power cycle for now (Q1).
@@ -485,10 +506,10 @@ USB hub port with per-port power switching (D3). P1 is specified for
 Q2. Does the `uuu` script of D2 work as written: which product ID U-Boot
 shows (the boot ROM shows `1fc9:014e`, experiment 000006), whether the
 `sd` boot container (`imx-boot-…-sd.bin-flash_singleboot`) is accepted
-over SDP, and whether U-Boot's `${loadaddr}`, `${fdt_addr}` and
-`${initrd_addr}` are far enough apart for our kernel and RAM disk? (Our
-U-Boot's own fastboot buffer is `CONFIG_FASTBOOT_BUF_ADDR=0x82800000`,
-`CONFIG_FASTBOOT_BUF_SIZE=0x20000000` in `imx93_11x11_frdm_defconfig`.)
+over SDP, and whether downloading to the addresses of D2 works (they are
+far enough apart, D2, but U-Boot's own fastboot buffer is
+`CONFIG_FASTBOOT_BUF_ADDR=0x82800000`, `CONFIG_FASTBOOT_BUF_SIZE=
+0x20000000` in `imx93_11x11_frdm_defconfig`)?
 
 Q4. What is `SYS_nRST` (P19) wired to (PMIC reset input or the SoC's
 `POR_B`), and which pin is ground? Only relevant for Q1 b.
