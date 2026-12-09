@@ -35,28 +35,37 @@ for f in "$boot" "$kernel" "$dtb" "$ramdisk"; do
     fi
 done
 
+# uuu looks up the files of a script relative to the script's directory,
+# and refuses file names without an extension (such as imx-boot and
+# Image). So the script goes into a directory of its own, next to links
+# with extensions that point to the files.
 # ${loadaddr}, ${fdt_addr} and ${initrd_addr} are expanded by U-Boot, from
 # its default environment (0x80400000, 0x83000000, 0x83800000).
-script="$(cat <<EOF
-uuu_version 1.5.0
-SDPS: boot -f $boot
-FB: ucmd setenv fastboot_buffer \${loadaddr}
-FB: download -f $kernel
-FB: ucmd setenv fastboot_buffer \${fdt_addr}
-FB: download -f $dtb
-FB: ucmd setenv fastboot_buffer \${initrd_addr}
-FB: download -f $ramdisk
+script='uuu_version 1.5.0
+SDPS: boot -f imx-boot.bin
+FB: ucmd setenv fastboot_buffer ${loadaddr}
+FB: download -f Image.bin
+FB: ucmd setenv fastboot_buffer ${fdt_addr}
+FB: download -f board.dtb
+FB: ucmd setenv fastboot_buffer ${initrd_addr}
+FB: download -f rootfs.cpio.gz.u-boot
 FB: ucmd setenv bootargs console=ttyLP0,115200 earlycon rdinit=/sbin/init
-FB: acmd booti \${loadaddr} \${initrd_addr} \${fdt_addr}
-EOF
-)"
+FB: acmd booti ${loadaddr} ${initrd_addr} ${fdt_addr}'
 
 if $dry_run; then
     echo "$script"
+    echo "# imx-boot.bin -> $boot"
+    echo "# Image.bin -> $kernel"
+    echo "# board.dtb -> $dtb"
+    echo "# rootfs.cpio.gz.u-boot -> $ramdisk"
     exit 0
 fi
 
-script_file="$(mktemp --suffix=.uuu)"
-trap 'rm -f "$script_file"' EXIT
-echo "$script" > "$script_file"
-uuu -t "${UUU_TIMEOUT:-30}" "$script_file"
+work_dir="$(mktemp -d)"
+trap 'rm -rf "$work_dir"' EXIT
+ln -s "$boot" "$work_dir/imx-boot.bin"
+ln -s "$kernel" "$work_dir/Image.bin"
+ln -s "$dtb" "$work_dir/board.dtb"
+ln -s "$ramdisk" "$work_dir/rootfs.cpio.gz.u-boot"
+echo "$script" > "$work_dir/boot.uuu"
+uuu -t "${UUU_TIMEOUT:-30}" "$work_dir/boot.uuu"
