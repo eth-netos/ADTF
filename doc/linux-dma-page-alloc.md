@@ -16,8 +16,8 @@ point to `6e694eda40` in https://github.com/nxp-imx/linux-imx, where all
 linked files are the same as in our branch. They were found in the build
 directory (`.config`, `modules.builtin`), in the device tree
 `imx93-11x11-frdm.dtb` from `DEPLOY_DIR_IMAGE` (decompiled with `dtc`),
-and in the source. Nothing was checked on the running board yet (see
-"Open questions").
+and in the source. What actually runs on the board was checked in
+experiment 000011 (section "On the running board").
 
 ## Drivers in the image
 
@@ -63,9 +63,11 @@ transfers; their drivers are built in: [`fsl_lpuart.c`][lpuart],
 `spi-fsl-lpspi.c` (through the [SPI core][spi-map]) and
 [`i2c-imx-lpi2c.c`][lpi2c].
 
-The display path is probably not complete: the LVDS-to-HDMI bridge
-driver (`ite-it6263.c`, `CONFIG_DRM_ITE_IT6263`) is not built, and the
-boot log of experiment 000007 has "Failed to create device link"
+The LVDS-to-HDMI bridge is handled by NXP's own driver
+`drivers/gpu/drm/bridge/it6263.c` (`CONFIG_DRM_ITE_IT6263_NXP=y`), which
+binds to it on the board (experiment 000011); the upstream
+`ite-it6263.c` is not built. Whether the display works was not tried;
+the boot log of experiment 000007 has "Failed to create device link"
 messages for `imx93-ldb`.
 
 ### Other devices
@@ -85,7 +87,9 @@ monitor, and `spidev`.
 Configured as modules and so not in the image: audio (`fsl_sai`,
 `fsl_mqs`, `fsl-asoc-card`), FlexCAN, the camera sensor `ap1302`, the
 RTC `pcf2131` (`rtc-pcf2127`), Bluetooth over UART (`btnxpuart`), the
-DDR EDAC (`layerscape_edac`) and the HDMI bridge (not built at all).
+DDR EDAC (`layerscape_edac`). Not built at all: a driver for the Wi-Fi
+module on uSDHC3 (`CONFIG_MWIFIEX` is not set; its firmware would be
+proprietary, build doc D2).
 
 [edma-main]: https://github.com/nxp-imx/linux-imx/blob/6e694eda40/drivers/dma/fsl-edma-main.c
 [fec]: https://github.com/nxp-imx/linux-imx/blob/6e694eda40/drivers/net/ethernet/freescale/fec_main.c
@@ -355,22 +359,112 @@ and at `0xc0000000`).
   9, at `0x85c00000` in experiment 000010), but our code never maps it
   for a device. So a TRDC rule that lets no DMA master write it should
   not break any driver, as long as the page stays allocated.
-- In TF-A, the DMA masters have their own TRDC domains, separate from
-  the Cortex-A55 (DID3): uSDHC1 DID5, uSDHC2 DID6, eDMA DID7, "SoC
-  masters" DID10 and USB DID11, according to the comments in the
-  [table used without OP-TEE][trdc-table]. Each has one region with all
-  2 GiB of DRAM there. Which masters "SoC masters" covers (Ethernet, ISI,
-  LCDIF, PXP?) is not written there (Q2).
+- The DMA masters have TRDC domains of their own, separate from the
+  Cortex-A55 (DID3), and each of them may access all 2 GiB of DRAM
+  (section "TRDC domains of the DMA masters").
 
 [trdc-table]: https://github.com/nxp-imx/imx-atf/blob/af9eb2c17/plat/imx/imx93/trdc_config.h#L391-L405
 
+## On the running board
+
+Checked in experiment 000011 on the image of experiment 000010, which
+has the full output (resolves Q1).
+
+- 72 platform devices have a driver. All devices with DMA in the table
+  above are bound: both eDMA engines (`fsl-edma`), both Ethernets
+  (`fec` as `eth0`, `imx-dwmac` as `eth1`), all three uSDHC
+  (`sdhci-esdhc-imx`), both USB controllers (`imx_usb`, `ci_hdrc`), ISI
+  (`mxc-isi`), PXP (`imx-pxp-v3`), LCDIF (`imx-lcdifv3`, `imx-drm`),
+  Ethos-U (`ethosu`), the M33 (`imx-rproc`) and the Secure Enclave
+  (`fsl-se`). Also bound: LPUART, LPSPI and LPI2C, which use the eDMA
+  engines.
+- Without a driver: the SAI, MQS and FlexCAN (modules, not in the
+  image), OP-TEE (`firmware:optee`, not built), buses and syscons, and
+  four regulators whose probe is deferred because their supplier, the
+  `adp5585` I/O expander at I2C `2-0034`, does not answer. The Wi-Fi
+  module on uSDHC3 (`mmc2:0001`) has no driver.
+- USB1 runs as a USB device (the ChipIdea device controller's DMA pools
+  have 16 queue heads in use) and USB2 as an EHCI host (EHCI's pools).
+  Each eDMA engine has four TCD pools, one per channel a client has
+  requested, all empty at that moment.
+- 1656 KiB of the 512 MiB in the two CMA areas were in use (`CmaFree` in
+  `/proc/meminfo`). The use per area is not visible, because
+  `CONFIG_CMA_DEBUGFS` is not set.
+- SWIOTLB has 2 MiB, and one slot had been used once since boot
+  (`io_tlb_used_hiwater` 1, Q3).
+- The Secure Enclave and the Ethos-U got their reserved regions ("assigned
+  reserved memory node" in the kernel log). The M33's `vdevbuffer` was not
+  assigned, because the M33 was not started, so no virtio device exists.
+
+## TRDC domains of the DMA masters
+
+A bus master's accesses get a domain ID (DID) from a domain assignment
+controller (MDAC) in front of it, set by the master domain assignment
+(MDA) register of that MDAC in a TRDC. Resolves Q2, with the gaps in Q4
+and Q5.
+
+- Which master is behind which MDAC: "Table 104. TRDC MDAC
+  Configuration" of the i.MX93 Reference Manual, as transcribed in
+  [`specs/nxp/imx93/src/system.soc`][sockeye-table] of the `sockeye`
+  submodule. Which TRDC each MDAC belongs to:
+  [`interconnect.soc`][sockeye-mgr] there.
+- The DIDs: the MDA registers in
+  [`dumps/configs/default.csv`][sockeye-dump], a dump of all TRDC
+  registers taken on an FRDM-IMX93 running NXP's Linux BSP 6.12.49 with
+  OP-TEE (`dumps/README.md`). This is not our software, but in our TF-A,
+  `trdc_config()` only writes the MDA registers of the M33 (DID2) and
+  the MTR (DID1), which match the dump. The others are not written by
+  TF-A at all; who sets them is not known (Q5). Field layout: DID in bits
+  3:0; `SA` and `PA` in bits 7:6 and 5:4 (`1x` keeps the master's own
+  security or privilege, `00` forces secure or user, `01` forces
+  non-secure or privileged, as modelled in
+  [`trdc_dac.soc`][sockeye-dac]).
+
+| Master        | MDAC  | TRDC (base)              | MDA value  | DID | Security        |
+|---------------|-------|--------------------------|------------|-----|-----------------|
+| Cortex-M33    | a1    | AONMIX `0x44270000`      | `80008002` | 2   | see DFMT0       |
+| eDMA3         | a2    | AONMIX                   | `a0000067` | 7   | forced non-secure |
+| MTR (FBX, main) | a3, a4 | AONMIX                | `a00000a1` | 1   | master's own    |
+| DAP (AHB-AP)  | w2    | WAKEUPMIX `0x42460000`   | `a00000a9` | 9   | master's own    |
+| CoreSight ETR | w3    | WAKEUPMIX                | `a00000a8` | 8   | master's own    |
+| eDMA4         | w4    | WAKEUPMIX                | `a0000067` | 7   | forced non-secure |
+| uSDHC1        | m0    | MEGAMIX `0x42810000`     | `a0000065` | 5   | forced non-secure |
+| uSDHC2        | m1    | MEGAMIX                  | `a0000066` | 6   | forced non-secure |
+| Test port     | m2    | MEGAMIX                  | `a00000a8` | 8   | master's own    |
+| uSDHC3        | m3    | MEGAMIX                  | `a000006a` | 10  | forced non-secure |
+| ENET1 (FEC), 2 ports | m4, m5 | MEGAMIX          | `a000006a` | 10  | forced non-secure |
+| ENET2 (eQOS)  | m6    | MEGAMIX                  | `a000006a` | 10  | forced non-secure |
+| Cortex-A55 (read, write) | n0 | NICMIX `0x49010000` | `80008003` | 3 | see DFMT0       |
+| Ethos-U65 (2 ports) | n1, n2 | NICMIX            | `a000006a` | 10  | forced non-secure |
+| USB1          | h0    | HSIOMIX `0x4c030000`     | `a000006b` | 11  | forced non-secure |
+| USB2          | h1    | HSIOMIX                  | `a000006a` | 10  | forced non-secure |
+| ISI, PXP, LCDIF | c0 to c3 | MEDIAMIX            | not dumped | ?   | ?               |
+
+- This matches the comments in TF-A's [DRAM region table][trdc-table]
+  (uSDHC1 DID5, uSDHC2 DID6, eDMA DID7, CoreSight and test port DID8,
+  DAP DID9, "SoC masters" DID10, USB DID11), and tells what "SoC masters"
+  are: uSDHC3, both Ethernets, the NPU and USB2. USB1 alone has DID11.
+- The MEDIAMIX TRDC could not be read in the dump ("accessing the
+  MEDIAMIX ... still results in an abort", `dumps/README.md`), so the
+  DIDs of ISI, PXP and LCDIF are not known (Q4).
+- So the DRAM accesses of almost all DMA masters are checked by the
+  NICMIX TRDC's MRC0 under DIDs 5, 6, 7, 10 and 11, and each of these
+  DIDs has one region with all DRAM (experiment 000010 printed only the
+  A55's region, DID3).
+
+[sockeye-table]: https://gitlab.inf.ethz.ch/project-opensockeye/sockeye/-/blob/1944db4a/specs/nxp/imx93/src/system.soc#L112-L153
+[sockeye-mgr]: https://gitlab.inf.ethz.ch/project-opensockeye/sockeye/-/blob/1944db4a/specs/nxp/imx93/src/interconnect.soc
+[sockeye-dump]: https://gitlab.inf.ethz.ch/project-opensockeye/sockeye/-/blob/1944db4a/specs/nxp/imx93/dumps/configs/default.csv#L40-L42
+[sockeye-dac]: https://gitlab.inf.ethz.ch/project-opensockeye/sockeye/-/blob/1944db4a/specs/nxp/imx93/src/trdc_dac.soc#L82-L96
+
 ## Open questions
 
-Q1. Which of these drivers actually probe and bind on the board? This
-document is based on the device tree, `.config` and the source. On the
-board, `ls /sys/bus/*/drivers/*/` and the kernel log would tell, and
-`/proc/meminfo` and `/sys/kernel/debug/cma/` how much CMA is in use.
+Q3. What used a SWIOTLB bounce buffer (experiment 000011)? None of our
+devices should need one with 2 GiB of DRAM below 4 GiB.
 
-Q2. Which TRDC domain does each DMA master use? The i.MX93 Reference
-Manual's TRDC chapter lists the master-to-domain assignment (MDA)
-registers; TF-A sets some of them in `trdc_config()`.
+Q4. Which DIDs do ISI, PXP and LCDIF (MEDIAMIX MDACs c0 to c3) get? The
+MEDIAMIX TRDC could not be read in the sockeye dump.
+
+Q5. Who writes the MDA registers that our TF-A does not write (MEGAMIX,
+HSIOMIX, the eDMAs), and do they have the dumped values on our board
+too? TF-A could print them, like the TRDC summary of experiment 000010.
