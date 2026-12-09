@@ -8,6 +8,10 @@ relaxedAutoImplicit = false
 
 [[lean_lib]]
 name = "ADTF"
+# Abort any lean process whose memory use exceeds 2 GB. In a from-scratch
+# build, the largest was ADTF.lean at 1.6 GB, since it imports everything.
+# `ulimit -v` cannot be used instead: Lean reserves a 1 GB stack per thread.
+weakLeanArgs = ["-M", "2048"]
 
 [[require]]
 name = "Kraken"
