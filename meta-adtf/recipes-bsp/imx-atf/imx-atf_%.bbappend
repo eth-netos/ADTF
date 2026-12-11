@@ -4,3 +4,9 @@
 ATF_SRC = "git://${ADTF_REPO_ROOT}/imx-atf;protocol=file"
 SRCBRANCH = "adtf"
 SRCREV = "${AUTOREV}"
+
+# 1: the ADTF split of the DRAM into TRDC regions for Linux, TF-A and DMA;
+# 0: NXP's original TRDC configuration (plat/imx/imx93/trdc_config.h). Set
+# in the imx93-frdm fragment.
+ADTF_TRDC_DRAM_SPLIT ??= "1"
+EXTRA_OEMAKE += "ADTF_TRDC_DRAM_SPLIT=${ADTF_TRDC_DRAM_SPLIT}"

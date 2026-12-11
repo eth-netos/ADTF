@@ -1,0 +1,105 @@
+#!/bin/sh
+# Tests the microSD card (DEV, default /dev/mmcblk1) for the ADTF TRDC
+# split of the DRAM; see the experiments in the ADTF repository.
+#
+#   adtf-sd-test read    checksum of the card's first 64 MiB
+#   adtf-sd-test write   writes 1 MiB of random data beyond all partitions
+#                        (sector 20000000), reads it back, then writes
+#                        back what was there and checks that
+#   adtf-sd-test buggy [SECTOR]
+#                        reads 4 KiB at SECTOR (default 16384, the start of
+#                        the boot partition) with the SD driver's
+#                        adtf_buggy switch set, then shows the start of the
+#                        cafe page and, for comparison, the same sectors
+#                        read normally
+#
+# BusyBox dd here has no direct I/O, so the page cache is written back and
+# dropped around every read and write, to make them reach the card.
+
+dev="${DEV:-/dev/mmcblk1}"
+name="$(basename "$dev")"
+param=/sys/module/sdhci_esdhc_imx/parameters/adtf_buggy
+test_sector=20000000
+test_count=2048
+
+drop_caches() {
+    sync
+    echo 3 > /proc/sys/vm/drop_caches
+}
+
+case "$1" in
+read)
+    drop_caches
+    dd if="$dev" bs=1048576 count=64 2>/dev/null | md5sum
+    ;;
+write)
+    for part in /sys/class/block/"$name"p*; do
+        [ -e "$part" ] || continue
+        end=$(( $(cat "$part/start") + $(cat "$part/size") ))
+        if [ "$end" -gt "$test_sector" ]; then
+            echo "adtf-sd-test: $part reaches the test area" >&2
+            exit 1
+        fi
+    done
+    if [ $((test_sector + test_count)) -gt \
+         "$(cat /sys/class/block/"$name"/size)" ]; then
+        echo "adtf-sd-test: card too small" >&2
+        exit 1
+    fi
+    tmp=/tmp/adtf-sd-test
+    mkdir -p "$tmp"
+    status=0
+    drop_caches
+    dd if="$dev" of="$tmp/orig" bs=512 skip=$test_sector count=$test_count \
+        2>/dev/null
+    dd if=/dev/urandom of="$tmp/pattern" bs=512 count=$test_count 2>/dev/null
+    dd if="$tmp/pattern" of="$dev" bs=512 seek=$test_sector \
+        count=$test_count 2>/dev/null
+    drop_caches
+    dd if="$dev" of="$tmp/back" bs=512 skip=$test_sector count=$test_count \
+        2>/dev/null
+    if cmp -s "$tmp/pattern" "$tmp/back"; then
+        echo "write: random data read back correctly"
+    else
+        echo "write: random data read back WRONG"
+        status=1
+    fi
+    dd if="$tmp/orig" of="$dev" bs=512 seek=$test_sector count=$test_count \
+        2>/dev/null
+    drop_caches
+    dd if="$dev" of="$tmp/back" bs=512 skip=$test_sector count=$test_count \
+        2>/dev/null
+    if cmp -s "$tmp/orig" "$tmp/back"; then
+        echo "write: original data restored"
+    else
+        echo "write: original data NOT restored"
+        status=1
+    fi
+    md5sum "$tmp/orig" "$tmp/pattern"
+    rm -rf "$tmp"
+    exit $status
+    ;;
+buggy)
+    sector="${2:-16384}"
+    echo "cafe page before:"
+    cafe-read 32
+    drop_caches
+    echo 1 > "$param"
+    if dd if="$dev" of=/dev/null bs=512 skip="$sector" count=8 2>/dev/null
+    then
+        echo "buggy: read succeeded"
+    else
+        echo "buggy: read failed"
+    fi
+    echo 0 > "$param"
+    echo "cafe page after:"
+    cafe-read 64
+    drop_caches
+    echo "sector $sector, read normally:"
+    dd if="$dev" bs=512 skip="$sector" count=1 2>/dev/null | hexdump -n 64
+    ;;
+*)
+    echo "usage: adtf-sd-test read|write|buggy [SECTOR]" >&2
+    exit 2
+    ;;
+esac
