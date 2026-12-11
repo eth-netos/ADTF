@@ -172,7 +172,9 @@ allocator ([`system_heap`][system-heap]).
 
 ### Reserved memory on this board
 
-From the device tree's `/reserved-memory`. A `reusable`
+From the device tree's `/reserved-memory`, as NXP has it; since
+experiment 000013, our device tree changes this (section "The ADTF split
+of the DRAM"). A `reusable`
 `shared-dma-pool` becomes a CMA area ([`rmem_cma_setup`][rmem-cma]);
 the kernel can lend its pages to movable allocations while no device
 needs them. A `no-map` `shared-dma-pool` becomes a per-device coherent
@@ -457,6 +459,55 @@ and Q5.
 [sockeye-dump]: https://gitlab.inf.ethz.ch/project-opensockeye/sockeye/-/blob/1944db4a/specs/nxp/imx93/dumps/configs/default.csv#L40-L42
 [sockeye-dac]: https://gitlab.inf.ethz.ch/project-opensockeye/sockeye/-/blob/1944db4a/specs/nxp/imx93/src/trdc_dac.soc#L82-L96
 
+## The ADTF split of the DRAM
+
+Since experiments 000013 and 000014 (imx-atf `bf07c750f`, linux
+`1cd45b3b1`), TF-A can split the DRAM in the NICMIX TRDC, and Linux gives
+all DMA of the main DMA masters to one pool inside the region that the
+devices may access.
+
+| Range                     | A55 (DID3)  | DMA masters (DID5, 6, 7, 10, 11) | Used for |
+|---------------------------|-------------|----------------------------------|----------|
+| `0x80000000-0x95ffffff`   | yes         | no                               | Linux    |
+| `0x96000000-0x97ffffff`   | secure only | no                               | TF-A, `no-map` in Linux |
+| `0x98000000-0xbfffffff`   | yes         | no                               | Linux    |
+| `0xc0000000-0xffffffff`   | yes         | yes                              | Ethos-U CMA area (`0xc0000000`), default CMA area (moved to `0xd0000000`), restricted DMA pool (`0xe0000000`, 512 MiB), and U-Boot during boot |
+
+- TF-A: `ADTF_TRDC_DRAM_SPLIT` (1 = split, 0 = NXP's original table) in
+  `plat/imx/imx93/platform.mk`, set by `meta-adtf`'s `imx93-frdm`
+  fragment; the table is in `plat/imx/imx93/trdc_config.h`. Domains 0, 1,
+  2, 8 and 9 (Secure Enclave, MTR, M33, CoreSight and test port, DAP) keep
+  all of the DRAM. Accesses that hit no region are denied (Reference
+  Manual, TRDC chapter, "Memory region access evaluation").
+- Linux: `CONFIG_DMA_RESTRICTED_POOL=y`, and in
+  `imx93-11x11-frdm.dts` a `restricted-dma-pool` that `usdhc1` to
+  `usdhc3`, `fec`, `eqos`, `usbotg1`, `usbotg2`, `edma1` and `edma2`
+  refer to with `memory-region`. For these devices, the DMA core takes
+  coherent allocations from the pool
+  ([`__dma_direct_alloc_pages`][direct-pages] calls
+  `dma_direct_alloc_swiotlb`, and [`dma_direct_use_pool`][direct-pool]
+  skips the atomic pools) and bounces every streaming mapping through it
+  (SWIOTLB), whatever memory the driver passes. So no driver had to be
+  changed for this: the SD card driver's buffers, for example, are
+  copied in and out of the pool (`0xe5ce0000` and `0xeb7b1000` in the
+  experiments). The cost is one copy per transfer; reading 64 MiB from
+  the SD card took 1.6 s either way.
+- The cafe page comes from the page allocator, which never hands out
+  pool or CMA memory for it (the pool is reserved, CMA only serves
+  movable allocations), so it ends up in a Linux-only range
+  (`0x88a00000`, `0x88200000`).
+- Test switch: `adtf_buggy` in `sdhci-esdhc-imx`
+  (`/sys/module/sdhci_esdhc_imx/parameters/adtf_buggy`) sends the DMA of
+  reads to the cafe page. With the original table, the SD controller
+  overwrote it (experiment 000013); with the split, each such DMA ended
+  in an ADMA error and the page stayed unchanged (experiment 000014).
+  `adtf-sd-test` in the image runs these tests.
+
+Not covered: the MEDIAMIX masters (ISI, PXP, LCDIF), whose DIDs are not
+known (Q4), have no restricted pool; if they use one of the restricted
+DIDs, their DMA outside the shared region fails. The NPU (DID10) uses its
+own CMA area, which is in the shared region.
+
 ## Open questions
 
 Q3. What used a SWIOTLB bounce buffer (experiment 000011)? None of our
@@ -468,3 +519,7 @@ MEDIAMIX TRDC could not be read in the sockeye dump.
 Q5. Who writes the MDA registers that our TF-A does not write (MEGAMIX,
 HSIOMIX, the eDMAs), and do they have the dumped values on our board
 too? TF-A could print them, like the TRDC summary of experiment 000010.
+
+Q6. Do the MEDIAMIX masters (Q4) and the Ethernets still work with the
+split? Not tested: they were idle in experiment 000014 (no camera, no
+display, no Ethernet cable; `eth0` came up without carrier).
