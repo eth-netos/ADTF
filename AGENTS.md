@@ -57,7 +57,7 @@ Make a separate commit for each experiment outcome summary, and do not include t
 Creating a pretty git history is *not* a goal in this project. The goal is to create an *accurate* history that includes everything that was tried, including failed experiments.
 Therefore, never rewrite git history, and never rebase, but merge instead.
 
-For each prompt that causes you to write code, create at least one commit. It is ok to create commits that don't compile or that fail tests, in order to document what was tried. Mark such commits by prefixing their commit message with `[broken]`. Before creating commits that you think should work, double check by running the build and tests. 
+For each prompt that causes you to write or edit code or documentation, create at least one commit. It is ok to create commits that don't compile or that fail tests, in order to document what was tried. Mark such commits by prefixing their commit message with `[broken]`. Before creating commits that you think should work, double check by running the build and tests. 
 
 Do not try to imitate the git commit message format of previous commits. Instead, always use the following format: 
 
@@ -73,6 +73,8 @@ Do not try to imitate the git commit message format of previous commits. Instead
 * How much wall-clock time it took you to solve the task of this commit, on a line in `Time spent (excl initial prompt reading & final summary): %Hh %Mmin %Ss` format. Before starting work that will result in a new commit, record the current time, and before committing, calculate the difference using a tool.
 * An empty line
 * A Co-authored-by trailer where you credit yourself, including the model name and model version number
+
+Do not skip any of these parts, even if the commit is just a small fix in response to a question in the prompt.
 
 Commit messages often contain backticks and `$`, which the shell expands in double-quoted strings and in unquoted here-documents (`<<EOF`), silently dropping text or running commands. So write the message to a file with a file-writing tool (not the shell), or with a quoted here-document (`<<'EOF'`), and commit with `git commit -F <file>`.
 
