@@ -57,8 +57,12 @@ both Ethernets also logged "assigned reserved memory node".)
 
 ## SD card tests
 
-After logging in as root (kernel `6.18.37-2.1.0-g1cd45b3b13ed`,
-`adtf_buggy` is `N`):
+After logging in as root (kernel `6.18.37-2.1.0-g1cd45b3b13ed`), the
+agent checked that the SD driver's `adtf_buggy` switch was off:
+`/sys/module/sdhci_esdhc_imx/parameters/adtf_buggy` read `N`, which is
+how sysfs shows a bool module parameter that is false (`Y` is true).
+That is its default; only `adtf-sd-test buggy` turns it on, for a single
+read. So the `read` and `write` tests below ran with the normal driver:
 
 ```
 ===read===
