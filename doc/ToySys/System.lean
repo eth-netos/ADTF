@@ -261,11 +261,11 @@ valid. (Index `i` of the register block is the register at byte offset `4 * i`;
 `0x62D0` is `MRC0_DOM11_RGD0_W0`.) The constants of the model have their values
 `theConsts`, which `init_consts` stores at the start of a run. -/
 theorem usb_cannot_write_linux (p : MainState)
-    (h0 : p.system.trdc_mgr.raw_regs 0x62D0#15 = 0x90000001)
-    (h1 : p.system.trdc_mgr.raw_regs 0x62D1#15 = 0x90FFC001)
-    (h3 : p.system.trdc_mgr.raw_regs 0x62D3#15 = 0)
-    (h5 : p.system.trdc_mgr.raw_regs 0x62D5#15 = 0)
-    (h7 : p.system.trdc_mgr.raw_regs 0x62D7#15 = 0) :
+    (h0 : p.system.trdc_mgr.raw_regs.get 0x62D0#15 = 0x90000001)
+    (h1 : p.system.trdc_mgr.raw_regs.get 0x62D1#15 = 0x90FFC001)
+    (h3 : p.system.trdc_mgr.raw_regs.get 0x62D3#15 = 0)
+    (h5 : p.system.trdc_mgr.raw_regs.get 0x62D5#15 = 0)
+    (h7 : p.system.trdc_mgr.raw_regs.get 0x62D7#15 = 0) :
     SockeyeEffects.wp ((Instances.main Lens.id).check_linux_protected ())
       (fun _ _ => True) (some theConsts, some p) := by
   simp only [Instances.main, Instances.main.withFuel, Fuel.fix,
@@ -291,7 +291,7 @@ theorem usb_cannot_write_linux (p : MainState)
   simp only [Lens.compose_get, Lens.compose_set, Lens.id_get, Lens.id_set,
     MainState.lens_system, SystemState.lens_trdc_mgr, SystemState.lens_dram,
     TRDC_MGRState.lens_raw_regs, DramState.lens_backing]
-  simp [Vec.set, Vec.get, h0, h1, h3, h5, h7]
+  simp [Vec.get_set, h0, h1, h3, h5, h7]
   intro x _ _ hlo hhi _ _ a ha
   -- The USB controller can only write in the DMA region, which none of the
   -- four bytes written overlaps with Linux's memory.
@@ -319,11 +319,11 @@ USB controller's regions as `usb_cannot_write_linux` needs them. This is shown
 by running it. -/
 theorem good_firmware_configures_trdc :
     (runSys (afterFirmware good_firmware_code (pure ()))).1.succeeded = true /\
-    goodPlatform.system.trdc_mgr.raw_regs 0x62D0#15 = 0x90000001 /\
-    goodPlatform.system.trdc_mgr.raw_regs 0x62D1#15 = 0x90FFC001 /\
-    goodPlatform.system.trdc_mgr.raw_regs 0x62D3#15 = 0 /\
-    goodPlatform.system.trdc_mgr.raw_regs 0x62D5#15 = 0 /\
-    goodPlatform.system.trdc_mgr.raw_regs 0x62D7#15 = 0 := by
+    goodPlatform.system.trdc_mgr.raw_regs.get 0x62D0#15 = 0x90000001 /\
+    goodPlatform.system.trdc_mgr.raw_regs.get 0x62D1#15 = 0x90FFC001 /\
+    goodPlatform.system.trdc_mgr.raw_regs.get 0x62D3#15 = 0 /\
+    goodPlatform.system.trdc_mgr.raw_regs.get 0x62D5#15 = 0 /\
+    goodPlatform.system.trdc_mgr.raw_regs.get 0x62D7#15 = 0 := by
   native_decide
 
 /-- After the good firmware, a rogue USB controller cannot change Linux's
@@ -339,7 +339,7 @@ theorem linux_protected_after_good_firmware :
 rogue write gets through). -/
 theorem bad_firmware_lets_usb_into_dram :
     (match (runSys (afterFirmware bad_firmware_code (pure ()))).2.2 with
-      | some (_, p) => p.system.trdc_mgr.raw_regs 0x62D0#15
+      | some (_, p) => p.system.trdc_mgr.raw_regs.get 0x62D0#15
       | none => 0) = 0x80000001 := by
   native_decide
 
