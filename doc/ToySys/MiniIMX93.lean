@@ -65,14 +65,14 @@ structure Consts where
 /-! ## Module states -/
 
 structure DramState where
-  backing : (Vec 31 Byte)
+  backing : (Vec Byte 31)
   deriving Repr
 
 structure GenericSinkState where
   deriving Repr
 
 structure TRDC_MGRState where
-  raw_regs : (Vec 15 (BitVec 32))
+  raw_regs : (Vec (BitVec 32) 15)
   deriving Repr
 
 structure TRDC_MRCState where
@@ -294,7 +294,7 @@ def init_consts : SockeyeResult Unit := do
 
 def DramState.initial : SockeyeResult DramState := do
   pure {
-    backing := (<- SockeyeEffects.any (Vec 31 Byte))
+    backing := (<- SockeyeEffects.any (Vec Byte 31))
   }
 
 def GenericSinkState.initial : SockeyeResult GenericSinkState := do
@@ -302,7 +302,7 @@ def GenericSinkState.initial : SockeyeResult GenericSinkState := do
 
 def TRDC_MGRState.initial : SockeyeResult TRDC_MGRState := do
   pure {
-    raw_regs := (<- SockeyeEffects.any (Vec 15 (BitVec 32)))
+    raw_regs := (<- SockeyeEffects.any (Vec (BitVec 32) 15))
   }
 
 def TRDC_MRCState.initial : SockeyeResult TRDC_MRCState := do
@@ -618,9 +618,9 @@ def MainRef.bad_config (self : MainRef S) (_ : Unit) : SockeyeResult Unit := do
 
 def MainRef.check_linux_protected (self : MainRef S) (_ : Unit)
     : SockeyeResult Unit := do
-  let old : (Vec 31 (BitVec 8)) <- self.system.dram.backing.get ()
+  let old : (Vec (BitVec 8) 31) <- self.system.dram.backing.get ()
   self.system.usb.step ()
-  let new : (Vec 31 (BitVec 8)) <- self.system.dram.backing.get ()
+  let new : (Vec (BitVec 8) 31) <- self.system.dram.backing.get ()
   let addr : (BitVec 31) <- SockeyeEffects.any (BitVec 31)
   SockeyeEffects.assume (BitVec.ule addr 0xfffffff#31) "addr <= 0x0FFF_FFFFu31"
   SockeyeEffects.assert
@@ -679,11 +679,11 @@ end Functions
 
 /-! ### Lenses -/
 
-def DramState.lens_backing : Lens DramState (Vec 31 Byte) where
+def DramState.lens_backing : Lens DramState (Vec Byte 31) where
   get := fun s => s.backing
   set := fun s v => { s with backing := v }
 
-def TRDC_MGRState.lens_raw_regs : Lens TRDC_MGRState (Vec 15 (BitVec 32)) where
+def TRDC_MGRState.lens_raw_regs : Lens TRDC_MGRState (Vec (BitVec 32) 15) where
   get := fun s => s.raw_regs
   set := fun s v => { s with raw_regs := v }
 
