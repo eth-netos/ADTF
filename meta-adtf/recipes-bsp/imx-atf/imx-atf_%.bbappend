@@ -10,3 +10,8 @@ SRCREV = "${AUTOREV}"
 # in the imx93-frdm fragment.
 ADTF_TRDC_DRAM_SPLIT ??= "1"
 EXTRA_OEMAKE += "ADTF_TRDC_DRAM_SPLIT=${ADTF_TRDC_DRAM_SPLIT}"
+
+# 1: TF-A logs the EL3 page tables and every TRDC register write, for the
+# Sockeye model in sockeye/specs/nxp/imx93 (plat/imx/imx93/adtf_log.c).
+ADTF_TRDC_LOG ??= "0"
+EXTRA_OEMAKE += "ADTF_TRDC_LOG=${ADTF_TRDC_LOG}"
