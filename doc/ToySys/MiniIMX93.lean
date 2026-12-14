@@ -190,14 +190,14 @@ structure TRDC_MGRInterface (S : Type) where
 
 structure DramRef (S : Type) where
   _lens : Lens S DramState
-  backing : ArrayRef S 31 Byte
+  backing : ArrayRef S Byte 31
 
 structure GenericSinkRef (S : Type) where
   _lens : Lens S GenericSinkState
 
 structure TRDC_MGRRef (S : Type) where
   _lens : Lens S TRDC_MGRState
-  raw_regs : ArrayRef S 15 (BitVec 32)
+  raw_regs : ArrayRef S (BitVec 32) 15
 
 structure TRDC_MRCRef (S : Type) where
   _lens : Lens S TRDC_MRCState
